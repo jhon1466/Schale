@@ -53,6 +53,7 @@ sslkey.log
 # Env files
 .env.*
 *.env
+.env
 
 # Dumps
 *.dmp
@@ -146,6 +147,7 @@ SchaleRaidConsole/dist/
 # Local research tools (kept locally, not published)
 /Tools/*
 !/Tools/AndroidApkPatcher/
+/Scripts/arona_discord_bot/
 /MemoryDumper/
 /Schale-Coordinator/
 /SchaleRaidConsole/

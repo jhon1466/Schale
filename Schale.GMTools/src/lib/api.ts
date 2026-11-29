@@ -9,7 +9,7 @@ export type Settings = {
 export type Status = {
   appVersion: string; installed: boolean; running: boolean; busy: boolean; uptimeSeconds: number | null;
   serverDir: string; sourceDir: string; localCommit: string; gameFound: boolean;
-  tools: { git: boolean; dotnet: boolean }; settings: Settings; update: UpdateInfo;
+  tools: { git: boolean; dotnet: boolean; mitmproxy?: boolean }; settings: Settings; update: UpdateInfo;
 };
 export type Progress = { stage: string; pct: number; message: string };
 

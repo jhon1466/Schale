@@ -42,7 +42,7 @@ export default function ServerPanel(props: Props) {
     const st = s();
     const text = [
       `GM Tools ${st?.appVersion} · local ${short(st?.localCommit)} · remoto ${short(upd()?.remoteSha)}`,
-      `installed=${st?.installed} online=${st?.running} git=${st?.tools.git} dotnet=${st?.tools.dotnet}`,
+      `installed=${st?.installed} online=${st?.running} git=${st?.tools.git} dotnet=${st?.tools.dotnet} mitm=${st?.tools.mitmproxy ?? false}`,
       `server=${st?.serverDir}`, `source=${st?.sourceDir}`, '', ...props.logs.slice(-80),
     ].join('\n');
     void navigator.clipboard.writeText(text).then(() => props.notify(tr().diagCopied));
@@ -58,7 +58,7 @@ export default function ServerPanel(props: Props) {
               dot={s()?.busy ? 'busy' : s()?.running ? 'online' : ''} />
             <Info label={tr().installedCommit} value={short(local())} mono />
             <Info label={tr().latestCommit} value={short(upd()?.remoteSha)} mono />
-            <Info label={tr().tools} value={`${s()?.tools.git ? '✔' : '✖'} git  ${s()?.tools.dotnet ? '✔' : '✖'} .NET`} />
+            <Info label={tr().tools} value={`${s()?.tools.git ? '✔' : '✖'} git  ${s()?.tools.dotnet ? '✔' : '✖'} .NET  ${s()?.tools.mitmproxy ? '✔' : '✖'} mitm`} />
           </div>
           <div class="flex shrink-0 flex-wrap items-center justify-end gap-3">
             <Show when={s()?.running} fallback={
@@ -66,7 +66,7 @@ export default function ServerPanel(props: Props) {
               <button class="secondary-button" disabled={busy()} onClick={() => void run('manager_restart')}><span class="flex items-center gap-2"><i class="fa-solid fa-rotate-right"/> {tr().restart}</span></button>
               <button class="danger-button" disabled={busy()} onClick={() => void run('manager_stop')}><span class="flex items-center gap-2"><i class="fa-solid fa-stop"/> {tr().stop}</span></button>
             </Show>
-            <button class="yellow-button" disabled={busy() || !s()?.tools.git || !s()?.tools.dotnet} onClick={() => void run('manager_update')}>
+            <button class="yellow-button" disabled={busy()} onClick={() => void run('manager_update')}>
               <span class="flex items-center gap-2"><i class="fa-solid fa-hammer"/> {s()?.installed ? tr().updateBuild : tr().installServer}</span>
             </button>
           </div>

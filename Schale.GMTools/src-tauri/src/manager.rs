@@ -201,8 +201,170 @@ fn progress(app: &AppHandle, stage: &str, pct: u8, message: impl Into<String>) {
 
 // ───────────────────────── git / github ─────────────────────────
 
+#[cfg(windows)]
+fn resolve_tool(name: &str, arg: &str, fallbacks: &[PathBuf]) -> Option<PathBuf> {
+    if has_tool(name, arg) {
+        return Some(PathBuf::from(name));
+    }
+    for p in fallbacks {
+        if p.is_file() && hidden(Command::new(p).arg(arg)).output().map(|o| o.status.success()).unwrap_or(false) {
+            return Some(p.clone());
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn resolve_tool(name: &str, arg: &str, _fallbacks: &[PathBuf]) -> Option<PathBuf> {
+    if has_tool(name, arg) { Some(PathBuf::from(name)) } else { None }
+}
+
+fn find_git() -> Option<PathBuf> {
+    let mut fallbacks = vec![
+        PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"),
+        PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
+    ];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        fallbacks.push(PathBuf::from(local).join("Programs").join("Git").join("cmd").join("git.exe"));
+    }
+    resolve_tool("git", "--version", &fallbacks)
+}
+
+fn find_dotnet() -> Option<PathBuf> {
+    let mut fallbacks = vec![PathBuf::from(r"C:\Program Files\dotnet\dotnet.exe")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        fallbacks.push(PathBuf::from(local).join("Microsoft").join("dotnet").join("dotnet.exe"));
+    }
+    resolve_tool("dotnet", "--version", &fallbacks)
+}
+
+fn has_dotnet10_sdk() -> bool {
+    let Some(dotnet) = find_dotnet() else { return false };
+    hidden(Command::new(dotnet).arg("--list-sdks"))
+        .output()
+        .map(|o| {
+            o.status.success()
+                && String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .any(|l| l.trim_start().starts_with("10."))
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn winget_install(app: &AppHandle, label: &str, package_id: &str) -> Result<(), String> {
+    if !has_tool("winget", "--version") {
+        return Err(format!("winget no está disponible para instalar {label} automáticamente."));
+    }
+    emit_log(app, &app.state::<Manager>().logs, format!("[gm-tools] Instalando {label} ({package_id}) con winget…"));
+    let mut cmd = Command::new("winget");
+    cmd.args([
+        "install",
+        "--id",
+        package_id,
+        "-e",
+        "--silent",
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ]);
+    let out = hidden(&mut cmd)
+        .output()
+        .map_err(|e| format!("No se pudo ejecutar winget para {label}: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(format!("winget no pudo instalar {label}: {detail}"));
+    }
+    emit_log(app, &app.state::<Manager>().logs, format!("[gm-tools] {label} instalado correctamente."));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn winget_install(_app: &AppHandle, label: &str, _package_id: &str) -> Result<(), String> {
+    Err(format!("Instalación automática de {label} solo está soportada en Windows."))
+}
+
+fn ensure_git(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(p) = find_git() {
+        return Ok(p);
+    }
+    progress(app, "sync", 4, "Instalando Git automáticamente…");
+    winget_install(app, "Git", "Git.Git")?;
+    find_git().ok_or_else(|| "Git se instaló, pero aún no se encuentra git.exe.".into())
+}
+
+fn ensure_dotnet10(app: &AppHandle) -> Result<PathBuf, String> {
+    if has_dotnet10_sdk() {
+        if let Some(p) = find_dotnet() {
+            return Ok(p);
+        }
+    }
+    progress(app, "sync", 6, "Instalando .NET 10 SDK automáticamente…");
+    winget_install(app, ".NET 10 SDK", "Microsoft.DotNet.SDK.10")?;
+    find_dotnet().ok_or_else(|| ".NET 10 SDK se instaló, pero aún no se encuentra dotnet.exe.".into())
+}
+
+#[cfg(windows)]
+fn ensure_mitmproxy_ca(app: &AppHandle, mitmdump: &Path) {
+    let Some(profile) = std::env::var_os("USERPROFILE") else { return };
+    let cer = PathBuf::from(profile).join(".mitmproxy").join("mitmproxy-ca-cert.cer");
+    if !cer.is_file() {
+        emit_log(app, &app.state::<Manager>().logs, "[gm-tools] Generando certificado CA de mitmproxy…".into());
+        let mut cmd = Command::new(mitmdump);
+        cmd.args(["--listen-port", "0"]).stdout(Stdio::null()).stderr(Stdio::null());
+        hidden(&mut cmd);
+        if let Ok(mut child) = cmd.spawn() {
+            std::thread::sleep(Duration::from_millis(1600));
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    if !cer.is_file() {
+        return;
+    }
+    let cer_str = cer.to_string_lossy().replace('\'', "''");
+    let check_ps = format!(
+        "$t=(New-Object System.Security.Cryptography.X509Certificates.X509Certificate2('{cer_str}')).Thumbprint; \
+         $ok=(Get-ChildItem Cert:\\CurrentUser\\Root,Cert:\\LocalMachine\\Root -ErrorAction SilentlyContinue | Where-Object {{ $_.Thumbprint -eq $t }}); \
+         if ($ok) {{ exit 0 }} else {{ exit 1 }}"
+    );
+    let trusted = hidden(Command::new("powershell.exe").args(["-NoProfile", "-Command", &check_ps]))
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if trusted {
+        return;
+    }
+    emit_log(app, &app.state::<Manager>().logs, "[gm-tools] Instalando certificado CA de mitmproxy en Windows…".into());
+    let _ = hidden(Command::new("certutil.exe").args(["-user", "-addstore", "Root", &cer.to_string_lossy()])).output();
+    let _ = hidden(Command::new("certutil.exe").args(["-addstore", "Root", &cer.to_string_lossy()])).output();
+}
+
+#[cfg(not(windows))]
+fn ensure_mitmproxy_ca(_app: &AppHandle, _mitmdump: &Path) {}
+
+fn ensure_mitmproxy(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(p) = find_mitmdump() {
+        ensure_mitmproxy_ca(app, &p);
+        return Some(p);
+    }
+    emit_log(app, &app.state::<Manager>().logs, "[gm-tools] mitmdump no encontrado; instalando mitmproxy automáticamente…".into());
+    if let Err(e) = winget_install(app, "mitmproxy", "mitmproxy.mitmproxy") {
+        emit_log(app, &app.state::<Manager>().logs, format!("[gm-tools] {e}"));
+        return None;
+    }
+    let found = find_mitmdump();
+    if let Some(ref p) = found {
+        ensure_mitmproxy_ca(app, p);
+    }
+    found
+}
+
 fn git(dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let git_bin = find_git().unwrap_or_else(|| PathBuf::from("git"));
+    let mut cmd = Command::new(git_bin);
     if let Some(d) = dir {
         cmd.current_dir(d);
     }
@@ -321,7 +483,8 @@ fn sync_source(app: &AppHandle, s: &AppSettings) -> Result<String, String> {
         }
         progress(app, "sync", 8, format!("Clonando {} …", s.repo_url));
         fs::create_dir_all(dir.parent().unwrap_or(&dir)).map_err(|e| e.to_string())?;
-        let mut cmd = Command::new("git");
+        let git_bin = find_git().unwrap_or_else(|| PathBuf::from("git"));
+        let mut cmd = Command::new(git_bin);
         cmd.args(["clone", "--depth", "50", "--branch", branch, s.repo_url.trim()])
             .arg(&dir)
             .env("GIT_TERMINAL_PROMPT", "0");
@@ -371,7 +534,10 @@ fn update_internal(app: &AppHandle) -> Result<String, String> {
     }
     let s = load_settings();
     let result = (|| {
-        progress(app, "sync", 3, "Preparando actualización…");
+        progress(app, "sync", 3, "Verificando herramientas necesarias…");
+        ensure_git(app)?;
+        let dotnet_bin = ensure_dotnet10(app)?;
+        let _ = ensure_mitmproxy(app);
         let sha = sync_source(app, &s)?;
         let src = source_dir(&s);
         let project = src.join(SERVER_PROJECT);
@@ -385,7 +551,7 @@ fn update_internal(app: &AppHandle) -> Result<String, String> {
         progress(app, "build", 30, format!("Compilando commit {} …", &sha[..7]));
         let staging = base_dir().join("build-staging");
         let _ = fs::remove_dir_all(&staging);
-        let mut cmd = Command::new("dotnet");
+        let mut cmd = Command::new(dotnet_bin);
         cmd.current_dir(&src)
             .args(["publish", SERVER_PROJECT, "-c", "Release", "-r", "win-x64", "--self-contained", "false", "-nologo", "-o"])
             .arg(&staging)
@@ -481,17 +647,14 @@ const REDIRECT_HOSTS: &[&str] = &[
 ];
 
 fn find_mitmdump() -> Option<PathBuf> {
-    if has_tool("mitmdump", "--version") {
-        return Some(PathBuf::from("mitmdump"));
+    let mut fallbacks = vec![
+        PathBuf::from(r"C:\Program Files\mitmproxy\bin\mitmdump.exe"),
+        PathBuf::from(r"C:\Program Files (x86)\mitmproxy\bin\mitmdump.exe"),
+    ];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        fallbacks.push(PathBuf::from(local).join("Programs").join("mitmproxy").join("bin").join("mitmdump.exe"));
     }
-    #[cfg(windows)]
-    {
-        let fallback = PathBuf::from(r"C:\Program Files\mitmproxy\bin\mitmdump.exe");
-        if fallback.is_file() {
-            return Some(fallback);
-        }
-    }
-    None
+    resolve_tool("mitmdump", "--version", &fallbacks)
 }
 
 fn find_redirect_script(s: &AppSettings) -> Option<PathBuf> {
@@ -580,8 +743,8 @@ fn emit_log(app: &AppHandle, logs: &Arc<Mutex<VecDeque<String>>>, line: String) 
 
 fn start_proxy_if_available(app: &AppHandle, state: &Manager, s: &AppSettings) {
     reset_old_system_proxy();
-    let Some(mitmdump) = find_mitmdump() else {
-        emit_log(app, &state.logs, "[gm-tools] mitmdump no encontrado; proxy automático omitido. Instala mitmproxy (https://mitmproxy.org) y su certificado CA.".into());
+    let Some(mitmdump) = ensure_mitmproxy(app) else {
+        emit_log(app, &state.logs, "[gm-tools] mitmdump no disponible; proxy automático omitido.".into());
         return;
     };
     let Some(script) = find_redirect_script(s) else {
@@ -819,6 +982,7 @@ pub struct StatusInfo {
 pub struct Tools {
     pub git: bool,
     pub dotnet: bool,
+    pub mitmproxy: bool,
 }
 
 fn has_tool(name: &str, arg: &str) -> bool {
@@ -839,7 +1003,11 @@ pub fn manager_status(app: AppHandle, state: State<Manager>) -> StatusInfo {
         source_dir: source_dir(&s).to_string_lossy().into(),
         local_commit: local_commit(),
         game_found: Path::new(&s.game_dir).join("BlueArchive.exe").is_file(),
-        tools: Tools { git: has_tool("git", "--version"), dotnet: has_tool("dotnet", "--version") },
+        tools: Tools {
+            git: find_git().is_some(),
+            dotnet: has_dotnet10_sdk(),
+            mitmproxy: find_mitmdump().is_some(),
+        },
         update: state.last_update.lock().map(|u| u.clone()).unwrap_or_default(),
         settings: s,
     }
