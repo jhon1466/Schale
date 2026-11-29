@@ -330,7 +330,7 @@ fn sync_source(app: &AppHandle, s: &AppSettings) -> Result<String, String> {
         progress(app, "sync", 8, format!("Descargando cambios de {branch} …"));
         git(Some(&dir), &["fetch", "--depth", "50", "origin", branch])?;
         if managed_source(s) {
-            git(Some(&dir), &["checkout", "-B", branch, &format!("origin/{branch}")])?;
+            git(Some(&dir), &["checkout", "-f", "-B", branch, &format!("origin/{branch}")])?;
             git(Some(&dir), &["reset", "--hard", &format!("origin/{branch}")])?;
         } else {
             // User's own working copy: never discard their work, only fast-forward.
@@ -573,14 +573,19 @@ fn stop_proxy(state: &Manager) {
     reset_old_system_proxy();
 }
 
-fn start_proxy_if_available(state: &Manager, s: &AppSettings) {
+fn emit_log(app: &AppHandle, logs: &Arc<Mutex<VecDeque<String>>>, line: String) {
+    push_log(logs, line.clone());
+    let _ = app.emit("server-log", line);
+}
+
+fn start_proxy_if_available(app: &AppHandle, state: &Manager, s: &AppSettings) {
     reset_old_system_proxy();
     let Some(mitmdump) = find_mitmdump() else {
-        push_log(&state.logs, "[gm-tools] mitmdump no encontrado; proxy automático omitido.".into());
+        emit_log(app, &state.logs, "[gm-tools] mitmdump no encontrado; proxy automático omitido. Instala mitmproxy (https://mitmproxy.org) y su certificado CA.".into());
         return;
     };
     let Some(script) = find_redirect_script(s) else {
-        push_log(&state.logs, "[gm-tools] redirect_server.py no encontrado; proxy automático omitido.".into());
+        emit_log(app, &state.logs, "[gm-tools] redirect_server.py no encontrado; proxy automático omitido.".into());
         return;
     };
 
@@ -596,7 +601,7 @@ fn start_proxy_if_available(state: &Manager, s: &AppSettings) {
         .stderr(Stdio::piped());
     if s.offline_mode {
         if let Err(e) = set_hosts_redirect(true) {
-            push_log(&state.logs, format!("[gm-tools] No se pudo escribir hosts para modo offline (ejecuta GM Tools como Administrador): {e}"));
+            emit_log(app, &state.logs, format!("[gm-tools] No se pudo escribir hosts para modo offline (ejecuta GM Tools como Administrador): {e}"));
         }
         cmd.env("SCHALE_OFFLINE_MODE", "1").args([
             "--mode",
@@ -640,6 +645,7 @@ fn start_proxy_if_available(state: &Manager, s: &AppSettings) {
                 if let Some(stream) = stream {
                     let logs = state.logs.clone();
                     let lp = log_path.clone();
+                    let app_clone = app.clone();
                     std::thread::spawn(move || {
                         use std::io::Write;
                         for line in BufReader::new(stream).lines().map_while(Result::ok) {
@@ -648,7 +654,7 @@ fn start_proxy_if_available(state: &Manager, s: &AppSettings) {
                                 let _ = writeln!(f, "{formatted}");
                             }
                             if line.contains("TLS") || line.contains("error") || line.contains("failed") || line.contains("502") {
-                                push_log(&logs, formatted);
+                                emit_log(&app_clone, &logs, formatted);
                             }
                         }
                     });
@@ -659,13 +665,13 @@ fn start_proxy_if_available(state: &Manager, s: &AppSettings) {
             }
             if !s.offline_mode {
                 let _ = set_hosts_redirect(false);
-                push_log(&state.logs, "[gm-tools] mitmproxy iniciado en modo local:BlueArchive.exe.".into());
+                emit_log(app, &state.logs, "[gm-tools] mitmproxy iniciado en modo local:BlueArchive.exe.".into());
             } else {
-                push_log(&state.logs, "[gm-tools] mitmproxy iniciado en modo FULL OFFLINE (127.0.0.2:443 y :80).".into());
+                emit_log(app, &state.logs, "[gm-tools] mitmproxy iniciado en modo FULL OFFLINE (127.0.0.2:443, :80, :5000, :5100).".into());
             }
         }
         Err(e) => {
-            push_log(&state.logs, format!("[gm-tools] No se pudo iniciar mitmdump: {e}"));
+            emit_log(app, &state.logs, format!("[gm-tools] No se pudo iniciar mitmdump: {e}"));
         }
     }
 }
@@ -721,11 +727,11 @@ fn start_internal(app: &AppHandle) -> Result<String, String> {
     }
     if server_running(&state, &s) {
         ensure_grap64_stub(&s, &dir);
-    start_proxy_if_available(&state, &s);
+        start_proxy_if_available(app, &state, &s);
         return Ok("El servidor ya está en ejecución.".into());
     }
     ensure_grap64_stub(&s, &dir);
-    start_proxy_if_available(&state, &s);
+    start_proxy_if_available(app, &state, &s);
     let mut cmd = Command::new(&exe);
     cmd.current_dir(&dir)
         .env("NO_PROXY", "*")

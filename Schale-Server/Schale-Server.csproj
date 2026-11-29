@@ -80,6 +80,10 @@
     <None Include="config\ngs_x_init_response.bin" Link="Config\ngs_x_init_response.bin">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <!-- Lightweight Nexon Game Shield (NGS) stub swapped into the Steam client by ClientGrap64ManagementService. -->
+    <None Include="..\Scripts\grap64.dll" Link="grap64.dll" Condition="Exists('..\Scripts\grap64.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
   <ItemGroup>

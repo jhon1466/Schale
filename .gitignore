@@ -141,6 +141,7 @@ SchaleRaidConsole/dist/
 # *.key, *.crt and other rules above (Git uses last-match-wins).
 !/Schale-Server/config/
 !/Schale-Server/config/**
+!/Scripts/grap64.dll
 
 # Local research tools (kept locally, not published)
 /Tools/*
