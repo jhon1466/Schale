@@ -3,8 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::fs;
-use std::io::{BufRead, BufReader};
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -859,6 +859,114 @@ fn ensure_grap64_stub(s: &AppSettings, dir: &Path) {
     }
 }
 
+fn decode_b64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn revert_patch_manifest(manifest_path: &Path, array_key: &str, default_target: &Path) -> bool {
+    if !manifest_path.is_file() {
+        return false;
+    }
+    let Ok(text) = fs::read_to_string(manifest_path) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    let target = json
+        .get("MetadataPath")
+        .or_else(|| json.get("ModulePath"))
+        .and_then(|v| v.as_str())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_target.to_path_buf());
+    let Some(entries) = json.get(array_key).and_then(|v| v.as_array()) else {
+        return false;
+    };
+    let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&target) else {
+        return false;
+    };
+    for entry in entries {
+        let Some(offset) = entry.get("Offset").and_then(|v| v.as_u64()) else {
+            return false;
+        };
+        let Some(orig_b64) = entry.get("Original").and_then(|v| v.as_str()) else {
+            return false;
+        };
+        let Some(orig_bytes) = decode_b64(orig_b64) else {
+            return false;
+        };
+        if file.seek(SeekFrom::Start(offset)).is_err() || file.write_all(&orig_bytes).is_err() {
+            return false;
+        }
+    }
+    let _ = file.flush();
+    let _ = fs::remove_file(manifest_path);
+    true
+}
+
+/// Restores original Steam Blue Archive files if Full Offline Mode patches were applied,
+/// so the user can return to the official server immediately after stopping GM Tools.
+fn restore_steam_client_patches(game_dir_setting: &str) {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let trimmed = game_dir_setting.trim();
+    if !trimmed.is_empty() {
+        roots.push(PathBuf::from(trimmed));
+    }
+    let default_steam = PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\common\BlueArchive");
+    if default_steam.is_dir() && !roots.iter().any(|p| p == &default_steam) {
+        roots.push(default_steam);
+    }
+
+    for root in roots {
+        let data_dir = root.join("BlueArchive_Data");
+        if !data_dir.is_dir() {
+            continue;
+        }
+        // 1. global-metadata.dat
+        let meta_dir = data_dir.join("il2cpp_data").join("Metadata");
+        let meta_file = meta_dir.join("global-metadata.dat");
+        let meta_manifest = meta_dir.join("global-metadata.dat.schale_patch.json");
+        let _ = revert_patch_manifest(&meta_manifest, "Chunks", &meta_file);
+
+        // 2. gamescale.core.dll
+        let plugins_dir = data_dir.join("Plugins").join("x86_64");
+        let gs_file = plugins_dir.join("gamescale.core.dll");
+        let gs_manifest = plugins_dir.join("gamescale.core.dll.schale_native_ias_patch.json");
+        let _ = revert_patch_manifest(&gs_manifest, "Patches", &gs_file);
+
+        // 3. grap64.dll from grap64.dll.bak
+        let grap_dll = plugins_dir.join("grap64.dll");
+        let grap_bak = plugins_dir.join("grap64.dll.bak");
+        if grap_bak.is_file() {
+            if fs::rename(&grap_bak, &grap_dll).is_err() {
+                if fs::copy(&grap_bak, &grap_dll).is_ok() {
+                    let _ = fs::remove_file(&grap_bak);
+                }
+            }
+        }
+    }
+}
+
 pub fn cleanup_on_exit(app: &AppHandle) {
     if let Some(state) = app.try_state::<Manager>() {
         stop_internal(&state);
@@ -878,6 +986,8 @@ fn stop_internal(state: &Manager) {
         let _ = hidden(Command::new("taskkill.exe").args(["/IM", SERVER_EXE, "/F"])).output();
     }
     if let Ok(mut t) = state.started_at.lock() { *t = None; }
+    let s = load_settings();
+    restore_steam_client_patches(&s.game_dir);
 }
 
 fn start_internal(app: &AppHandle) -> Result<String, String> {
@@ -908,6 +1018,7 @@ fn start_internal(app: &AppHandle) -> Result<String, String> {
         cmd.env("SCHALE_OFFLINE_MODE", "1")
             .env("SCHALE_AUTO_PATCH_STEAM_OFFLINE", "true");
     } else {
+        restore_steam_client_patches(&s.game_dir);
         cmd.env_remove("SCHALE_OFFLINE_MODE")
             .env_remove("SCHALE_AUTO_PATCH_STEAM_OFFLINE");
     }
