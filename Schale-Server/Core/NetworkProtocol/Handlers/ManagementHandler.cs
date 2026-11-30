@@ -1,3 +1,4 @@
+using System.Globalization;
 using BlueArchiveAPI.Configuration;
 using BlueArchiveAPI.Services;
 using Schale.Data;
@@ -24,6 +25,13 @@ public class ManagementHandler : ProtocolHandlerBase
         _excelService = excelService;
     }
 
+    private static DateTime? TryParseEventDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+        return DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt) ? dt : null;
+    }
+
     [ProtocolHandler(Protocol.Management_BannerList)]
     public async Task<ManagementBannerListResponse> BannerList(
         SchaleDataContext db,
@@ -33,16 +41,16 @@ public class ManagementHandler : ProtocolHandlerBase
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
         var server = Config.Instance.ServerConfiguration;
-        var host = !string.IsNullOrEmpty(server.PublicAddress) ? server.PublicAddress : server.HostAddress;
-        var bannerUrl = $"http://{host}:{server.HostPort}/banner/";
+        var bannerUrl = $"{Config.ClientBaseUrl()}/banner/";
         var banners = new List<BannerDB>();
+        long nextOrder = 1;
 
         if (server.KoyukiIncident)
         {
             // OpenWebView is the one banner type with no content behind it, so the tap goes straight to WebViewUrl instead of resolving a stage/shop/raid id.
             banners.Add(new BannerDB
             {
-                BannerOrder = 1,
+                BannerOrder = nextOrder++,
                 StartDate = DateTime.Now.AddYears(-1),
                 EndDate = DateTime.Now.AddYears(1),
                 Url = bannerUrl,
@@ -63,13 +71,48 @@ public class ManagementHandler : ProtocolHandlerBase
         {
             banners.Add(new BannerDB
             {
-                BannerOrder = 2,
+                BannerOrder = nextOrder++,
                 StartDate = raidFrom,
                 EndDate = raidUntil,
                 Url = bannerUrl,
                 FileName = $"Event_Banner_{raid.seasonId}.png",
                 LinkedLobbyBannerId = (int)raid.seasonId,
                 BannerType = EventContentType.InteractiveWorldRaid,
+                BannerDisplayType = BannerDisplayType.Lobby
+            });
+        }
+
+        // Populate lobby event banners for currently active EventContentSeasonExcel rows (or events forced open via EventScheduleService).
+        var now = account.GameSettings.ServerDateTime();
+        var activeEvents = _excelService.GetTable<EventContentSeasonExcelT>()
+            .Where(s => s.EventDisplay && s.EventContentReleaseType == EventContentReleaseType.None)
+            .GroupBy(s => s.EventContentId)
+            .Select(g => g.FirstOrDefault(s => s.EventContentType == EventContentType.Stage) ?? g.First())
+            .Where(s => s.EventContentType != EventContentType.WorldRaid && s.EventContentType != EventContentType.InteractiveWorldRaid)
+            .OrderBy(s => s.IconOrder)
+            .ThenByDescending(s => s.EventContentId);
+
+        foreach (var ev in activeEvents)
+        {
+            var forced = EventScheduleService.Enabled.Contains(ev.EventContentId);
+            var start = TryParseEventDate(ev.BeforehandExposedTime) ?? TryParseEventDate(ev.EventContentOpenTime);
+            var end = TryParseEventDate(ev.ExtensionTime) ?? TryParseEventDate(ev.EventContentCloseTime);
+
+            if (!forced)
+            {
+                if (start is null || end is null || now < start.Value || now >= end.Value)
+                    continue;
+            }
+
+            banners.Add(new BannerDB
+            {
+                BannerOrder = nextOrder++,
+                StartDate = forced ? now.AddDays(-1) : start!.Value,
+                EndDate = forced ? now.AddDays(30) : end!.Value,
+                Url = bannerUrl,
+                FileName = $"Event_Banner_{ev.EventContentId}.png",
+                LinkedLobbyBannerId = (int)ev.EventContentId,
+                BannerType = ev.EventContentType,
                 BannerDisplayType = BannerDisplayType.Lobby
             });
         }
