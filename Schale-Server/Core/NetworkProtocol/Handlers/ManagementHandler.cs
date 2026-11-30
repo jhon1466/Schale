@@ -82,13 +82,16 @@ public class ManagementHandler : ProtocolHandlerBase
             });
         }
 
-        // Populate lobby event banners for currently active EventContentSeasonExcel rows (or events forced open via EventScheduleService).
+        // 1. Active EventContentSeason lobby banners (date-active or forced open via EventScheduleService).
         var now = account.GameSettings.ServerDateTime();
         var activeEvents = _excelService.GetTable<EventContentSeasonExcelT>()
             .Where(s => s.EventDisplay && s.EventContentReleaseType == EventContentReleaseType.None)
             .GroupBy(s => s.EventContentId)
             .Select(g => g.FirstOrDefault(s => s.EventContentType == EventContentType.Stage) ?? g.First())
-            .Where(s => s.EventContentType != EventContentType.WorldRaid && s.EventContentType != EventContentType.InteractiveWorldRaid)
+            .Where(s => s.EventContentType == EventContentType.Stage
+                     || s.EventContentType == EventContentType.Conquest
+                     || s.EventContentType == EventContentType.Field
+                     || s.EventContentType == EventContentType.SeasonalEvent)
             .OrderBy(s => s.IconOrder)
             .ThenByDescending(s => s.EventContentId);
 
@@ -113,6 +116,82 @@ public class ManagementHandler : ProtocolHandlerBase
                 FileName = $"Event_Banner_{ev.EventContentId}.png",
                 LinkedLobbyBannerId = (int)ev.EventContentId,
                 BannerType = ev.EventContentType,
+                BannerDisplayType = BannerDisplayType.Lobby
+            });
+        }
+
+        // 2. Active Pick-Up / Limited / Fes Gacha banners (click jumps directly to the recruitment banner).
+        var activePickups = _excelService.GetTable<ShopRecruitExcelT>()
+            .Where(r => !r.IsLegacy && (
+                r.CategoryType == ShopCategoryType.PickupGacha ||
+                r.CategoryType == ShopCategoryType.LimitedGacha ||
+                r.CategoryType == ShopCategoryType.FesGacha ||
+                r.CategoryType == ShopCategoryType.SelectPickupGacha ||
+                r.CategoryType == ShopCategoryType.SelectPickupLimitedGacha ||
+                r.CategoryType == ShopCategoryType.SelectPickupFesGacha))
+            .OrderBy(r => r.DisplayOrder)
+            .ThenBy(r => r.Id);
+
+        foreach (var recruit in activePickups)
+        {
+            var start = TryParseEventDate(recruit.SalePeriodFrom);
+            var end = TryParseEventDate(recruit.SalePeriodTo);
+            if (start is null || end is null || now < start.Value || now >= end.Value)
+                continue;
+
+            banners.Add(new BannerDB
+            {
+                BannerOrder = nextOrder++,
+                StartDate = start.Value,
+                EndDate = end.Value,
+                Url = bannerUrl,
+                FileName = $"Gacha_Banner_{recruit.Id}.png",
+                LinkedLobbyBannerId = (int)recruit.Id,
+                BannerType = EventContentType.Gacha,
+                BannerDisplayType = BannerDisplayType.Lobby
+            });
+        }
+
+        // 3. Active Grand Assault (EliminateRaid) banner.
+        var activeEliminate = _excelService.GetTable<EliminateRaidSeasonManageExcelT>()
+            .FirstOrDefault(s =>
+                TryParseEventDate(s.SeasonStartData) is { } sFrom && sFrom <= now
+                && (TryParseEventDate(s.SettlementEndDate) ?? TryParseEventDate(s.SeasonEndData)) is { } sTo && now < sTo);
+        if (activeEliminate != null)
+        {
+            var eStart = TryParseEventDate(activeEliminate.SeasonStartData) ?? now.AddDays(-1);
+            var eEnd = TryParseEventDate(activeEliminate.SettlementEndDate) ?? TryParseEventDate(activeEliminate.SeasonEndData) ?? now.AddDays(7);
+            banners.Add(new BannerDB
+            {
+                BannerOrder = nextOrder++,
+                StartDate = eStart,
+                EndDate = eEnd,
+                Url = bannerUrl,
+                FileName = "EliminateRaid_Banner.png",
+                LinkedLobbyBannerId = (int)activeEliminate.SeasonId,
+                BannerType = EventContentType.EliminateRaid,
+                BannerDisplayType = BannerDisplayType.Lobby
+            });
+        }
+
+        // 4. Active Joint Firing Drill (TimeAttackDungeon) banner.
+        var activeJfd = _excelService.GetTable<TimeAttackDungeonSeasonManageExcelT>()
+            .FirstOrDefault(s =>
+                TryParseEventDate(s.StartDate) is { } jFrom && jFrom <= now
+                && TryParseEventDate(s.EndDate) is { } jTo && now < jTo);
+        if (activeJfd != null)
+        {
+            var jStart = TryParseEventDate(activeJfd.StartDate) ?? now.AddDays(-1);
+            var jEnd = TryParseEventDate(activeJfd.EndDate) ?? now.AddDays(7);
+            banners.Add(new BannerDB
+            {
+                BannerOrder = nextOrder++,
+                StartDate = jStart,
+                EndDate = jEnd,
+                Url = bannerUrl,
+                FileName = "TimeAttackDungeon_Banner.png",
+                LinkedLobbyBannerId = (int)activeJfd.Id,
+                BannerType = EventContentType.TimeAttackDungeon,
                 BannerDisplayType = BannerDisplayType.Lobby
             });
         }
