@@ -354,6 +354,7 @@ namespace Schale.MX.NetworkProtocol
         TTS_GetFile = 31000,
         TTS_GetKana = 31001,
         ContentLog_UIOpenStatistics = 32000,
+        ContentLog_BannerClickLog = 32001,
         MomoTalk_OutLine = 33000,
         MomoTalk_MessageList = 33001,
         MomoTalk_Read = 33002,

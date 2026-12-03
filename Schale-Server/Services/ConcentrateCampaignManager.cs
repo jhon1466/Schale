@@ -123,6 +123,28 @@ public class ConcentrateCampaignManager
             : ParcelInfo.CreateParcelInfo(
                 stageExcel.StageEnterCostType, stageExcel.StageEnterCostId, stageExcel.StageEnterCostAmount);
 
+        var strategyObjects = HexaMapService.AddHexaStrategyList(hexaData.HexaStrageyList);
+        if (strategyObjects.Count > 0)
+        {
+            var claimedStrategyIds = await context.GetAccountStrategyObjectHistories(account.ServerId)
+                .Select(x => x.StrategyObjectId)
+                .ToListAsync();
+            if (claimedStrategyIds.Count > 0)
+            {
+                var claimedSet = claimedStrategyIds.ToHashSet();
+                var strategyExcels = _excelService.GetTable<CampaignStrategyObjectExcelT>()
+                    .ToDictionary(x => x.Id, x => x);
+                var toRemove = strategyObjects
+                    .Where(kv => claimedSet.Contains(kv.Value.Id)
+                        && strategyExcels.TryGetValue(kv.Value.Id, out var ex)
+                        && ex.StrategyObjectType == StrategyObjectType.ParcelOneTimePerAccount)
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (var key in toRemove)
+                    strategyObjects.Remove(key);
+            }
+        }
+
         // DB row keeps every collection non-null (NOT NULL columns); ShapeForWire trims the wire copy down to official's key set at the handler
         var stageSave = new CampaignMainStageSaveDBServer
         {
@@ -131,7 +153,7 @@ public class ConcentrateCampaignManager
             EnemyInfos = HexaMapService.AddHexaUnitList(hexaData.HexaUnitList),
             EchelonInfos = new Dictionary<long, HexaUnit>(),
             WithdrawInfos = new Dictionary<long, List<long>>(),
-            StrategyObjects = HexaMapService.AddHexaStrategyList(hexaData.HexaStrageyList),
+            StrategyObjects = strategyObjects,
             StrategyObjectRewards = new Dictionary<long, List<ParcelInfo>>(),
             StrategyObjectHistory = new List<long>(),
             ActivatedHexaEventsAndConditions = BuildStartEventActivations(hexaData),
@@ -351,6 +373,73 @@ public class ConcentrateCampaignManager
         {
             HexaMapService.AddHexaDisplayInfo(moveReq.EchelonEntityId, moveReq.DestPosition),
         };
+
+        // Collect strategy objects (e.g. present/gift boxes) located on the destination tile.
+        if (stageSaveData.StrategyObjects is { Count: > 0 })
+        {
+            var destKey = LocationKey(new HexLocation2D
+            {
+                x = moveReq.DestPosition.x,
+                y = moveReq.DestPosition.y,
+                z = moveReq.DestPosition.z
+            });
+            var landed = stageSaveData.StrategyObjects.Values
+                .FirstOrDefault(s => LocationKey(s.Location) == destKey);
+
+            if (landed != null)
+            {
+                var strategyExcel = _excelService.GetTable<CampaignStrategyObjectExcelT>()
+                    .FirstOrDefault(x => x.Id == landed.Id);
+
+                if (strategyExcel != null &&
+                    strategyExcel.StrategyObjectType is StrategyObjectType.Parcel or StrategyObjectType.ParcelOneTimePerAccount)
+                {
+                    stageSaveData.StrategyObjectRewards ??= new Dictionary<long, List<ParcelInfo>>();
+                    stageSaveData.StrategyObjectHistory ??= new List<long>();
+
+                    if (!stageSaveData.StrategyObjectHistory.Contains(landed.Id))
+                    {
+                        if (strategyExcel.StrategyRewardParcelType != ParcelType.None && strategyExcel.StrategyRewardAmount > 0)
+                        {
+                            var parcel = new ParcelInfo
+                            {
+                                Key = new ParcelKeyPair
+                                {
+                                    Type = strategyExcel.StrategyRewardParcelType,
+                                    Id = strategyExcel.StrategyRewardID
+                                },
+                                Amount = strategyExcel.StrategyRewardAmount,
+                                Multiplier = BasisPoint.One,
+                                Probability = BasisPoint.One
+                            };
+
+                            if (!stageSaveData.StrategyObjectRewards.TryGetValue(landed.Id, out var list))
+                            {
+                                list = new List<ParcelInfo>();
+                                stageSaveData.StrategyObjectRewards[landed.Id] = list;
+                            }
+                            list.Add(parcel);
+                        }
+
+                        stageSaveData.StrategyObjectHistory.Add(landed.Id);
+                    }
+
+                    stageSaveData.StrategyObjects.Remove(landed.EntityId);
+                    stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
+                    {
+                        Type = HexaDisplayType.HideStrategy,
+                        EntityId = landed.EntityId,
+                        UniqueId = landed.Id,
+                        Location = new HexLocation
+                        {
+                            x = moveReq.DestPosition.x,
+                            y = moveReq.DestPosition.y,
+                            z = moveReq.DestPosition.z
+                        }
+                    });
+                }
+            }
+        }
 
         context.CampaignMainStageSaves.Update(stageSaveData);
         await context.SaveChangesAsync();
@@ -623,7 +712,7 @@ public class ConcentrateCampaignManager
         var historyMap = historyDb.ToMap(_mapper);
 
         var (parcelResult, clearReward) = await BuildTacticReward(
-            context, account, stageExcel, req.Summary, tacticWon, isStageClear, grantFirstClear, grantThreeStar);
+            context, account, stageExcel, stageSaveData, req.Summary, tacticWon, isStageClear, grantFirstClear, grantThreeStar);
 
         if (clearReward != null)
             clearReward.CampaignStageHistoryDB = historyMap;
@@ -643,6 +732,7 @@ public class ConcentrateCampaignManager
         SchaleDataContext context,
         AccountDBServer account,
         CampaignStageExcelT? stageExcel,
+        CampaignMainStageSaveDBServer stageSaveData,
         BattleSummary summary,
         bool tacticWon,
         bool isStageClear,
@@ -653,6 +743,8 @@ public class ConcentrateCampaignManager
         var threeStar = new List<ParcelResult>();
         var drops = new List<ParcelResult>();
         var exp = new List<ParcelResult>();
+        var strategyParcels = new List<ParcelResult>();
+        var strategyRewardsMap = new Dictionary<long, List<ParcelInfo>>();
 
         if (stageExcel != null && tacticWon)
         {
@@ -673,12 +765,48 @@ public class ConcentrateCampaignManager
                 // clearing converts the AP the stage cost into account exp one for one - official's clear of this 10-AP stage reports BaseAccountExp 10
                 exp.Add(new ParcelResult(
                     ParcelType.AccountExp, AccountExpParcelId, stageExcel.StageEnterCostAmount));
+
+                // Pay out any StrategyObjects (gift boxes) collected during this run and record one-time-per-account pickups.
+                if (stageSaveData.StrategyObjectRewards is { Count: > 0 })
+                {
+                    foreach (var (objId, objParcels) in stageSaveData.StrategyObjectRewards)
+                    {
+                        if (objParcels is not { Count: > 0 }) continue;
+                        strategyRewardsMap[objId] = objParcels;
+                        foreach (var p in objParcels)
+                            strategyParcels.Add(new ParcelResult(p.Key.Type, p.Key.Id, p.Amount));
+                    }
+                }
+
+                if (stageSaveData.StrategyObjectHistory is { Count: > 0 })
+                {
+                    var strategyExcels = _excelService.GetTable<CampaignStrategyObjectExcelT>()
+                        .ToDictionary(x => x.Id, x => x);
+                    var existingHistoryIds = context.GetAccountStrategyObjectHistories(account.ServerId)
+                        .Select(x => x.StrategyObjectId)
+                        .ToHashSet();
+
+                    foreach (var objId in stageSaveData.StrategyObjectHistory.Distinct())
+                    {
+                        if (!existingHistoryIds.Contains(objId)
+                            && strategyExcels.TryGetValue(objId, out var ex)
+                            && ex.StrategyObjectType == StrategyObjectType.ParcelOneTimePerAccount)
+                        {
+                            context.StrategyObjectHistories.Add(new StrategyObjectHistoryDBServer
+                            {
+                                AccountServerId = account.ServerId,
+                                StrategyObjectId = objId
+                            });
+                            existingHistoryIds.Add(objId);
+                        }
+                    }
+                }
             }
         }
 
         // One BuildParcel call, deliberately: it opens its own transaction so a second call cannot nest inside it, and every call builds a fresh resolver whose DisplaySequence/ParcelForMission assignment would throw away the first call's. Order is official's: first-clear rows, drops, character exp, account exp, three-star rows.
         // Two cosmetic differences remain and neither changes what is granted - ParcelHandler.Aggregate sums same-key parcels, so a drop of an equipment the first-clear row also awards arrives as one summed entry where official lists two, and currency drops stay in drop order rather than being flushed to the end of the list.
-        var granted = firstClear.Concat(drops).Concat(exp).Concat(threeStar).ToList();
+        var granted = firstClear.Concat(drops).Concat(exp).Concat(threeStar).Concat(strategyParcels).ToList();
         var resolver = await _parcelHandler.BuildParcel(context, account, granted);
 
         if (!isStageClear)
@@ -689,7 +817,7 @@ public class ConcentrateCampaignManager
             FirstClearReward = ToParcelInfos(firstClear),
             ThreeStarReward = ToParcelInfos(threeStar),
             // official sends these two on every clear, empty when there is nothing in them; the four [JsonIgnore]'d lists on this type stay null so they drop off the wire
-            StrategyObjectRewards = new Dictionary<long, List<ParcelInfo>>(),
+            StrategyObjectRewards = strategyRewardsMap,
             EventContentBonusReward = new List<ParcelInfo>(),
             ParcelResultDB = resolver.ParcelResult,
         });

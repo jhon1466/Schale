@@ -26,4 +26,15 @@ public class ContentLogHandler : ProtocolHandlerBase
         await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
         return response;
     }
+
+    // telemetry sink for lobby/event banner clicks; returning an error here kicks the client back to the title screen.
+    [ProtocolHandler(Protocol.ContentLog_BannerClickLog)]
+    public async Task<ContentLogBannerClickLogResponse> BannerClickLog(
+        SchaleDataContext db,
+        ContentLogBannerClickLogRequest request,
+        ContentLogBannerClickLogResponse response)
+    {
+        await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+        return response;
+    }
 }

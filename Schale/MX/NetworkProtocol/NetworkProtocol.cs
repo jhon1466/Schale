@@ -2624,6 +2624,18 @@ namespace Schale.MX.NetworkProtocol
         public override Protocol Protocol { get => Protocol.ContentLog_UIOpenStatistics; }
     }
 
+    public class ContentLogBannerClickLogRequest : RequestPacket
+    {
+        public override Protocol Protocol { get => Protocol.ContentLog_BannerClickLog; }
+        public string? Platform { get; set; }
+        public string? Device { get; set; }
+    }
+
+    public class ContentLogBannerClickLogResponse : ResponsePacket
+    {
+        public override Protocol Protocol { get => Protocol.ContentLog_BannerClickLog; }
+    }
+
     public class ContentSaveGetRequest : RequestPacket
     {
         public override Protocol Protocol { get => Protocol.ContentSave_Get; }
