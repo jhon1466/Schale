@@ -270,10 +270,15 @@ public class MiniGameHandler : ProtocolHandlerBase
             return response;
         }
 
+        var distinctTargets = targetProgresses
+            .GroupBy(p => p.MissionUniqueId)
+            .Select(g => g.First())
+            .ToList();
+
         var rewardParcels = new List<ParcelResult>();
         var addedHistory = new List<MissionHistoryDB>();
 
-        foreach (var missionProgress in targetProgresses)
+        foreach (var missionProgress in distinctTargets)
         {
             var missionExcel = missionExcelById[missionProgress.MissionUniqueId];
 

@@ -49,7 +49,7 @@ public class MissionService
         // Progress is still persisted for both kinds below.
         var relevantBpMissions = battlePassMissionExcels
             .Where(m => m.CompleteConditionType == conditionType)
-            .Select(m => new { m.Id, m.CompleteConditionParameter, m.CompleteConditionCount, IsBattlePass = true, ResetType = MissionResetType.None })
+            .Select(m => new { m.Id, m.CompleteConditionParameter, m.CompleteConditionCount, IsBattlePass = true, m.ResetType })
             .ToList();
 
         relevantMissions.AddRange(relevantBpMissions);
@@ -70,9 +70,16 @@ public class MissionService
             // The client reads the count out by that key.
             var key = hasDeclared ? parameter!.Value : 0L;
 
-            var existingMission = context.MissionProgresses
+            // Don't re-open any mission (regular or Battle Pass) that was already claimed in the current reset window.
+            if (IsAlreadyClaimedInWindow(context, account.ServerId, mission.Id, mission.ResetType, now))
+                continue;
+
+            var existingMission = context.MissionProgresses.Local
                 .FirstOrDefault(m => m.AccountServerId == account.ServerId &&
-                                   m.MissionUniqueId == mission.Id);
+                                     m.MissionUniqueId == mission.Id)
+                ?? context.MissionProgresses
+                .FirstOrDefault(m => m.AccountServerId == account.ServerId &&
+                                     m.MissionUniqueId == mission.Id);
 
             // Daily/weekly rows are reused across days: a row started before the current window is stale progress, start it over
             // (otherwise a task done yesterday stays "complete" and never counts again).
@@ -198,9 +205,32 @@ public class MissionService
         return TickKilledWithTags(context, account, killed);
     }
 
+    private static bool IsAlreadyClaimedInWindow(
+        SchaleDataContext context,
+        long accountServerId,
+        long missionId,
+        MissionResetType resetType,
+        DateTime now)
+    {
+        if (context.MissionHistories.Local.Any(h =>
+                h.AccountServerId == accountServerId &&
+                h.MissionUniqueId == missionId &&
+                !IsStale(resetType, h.CompleteTime, now)))
+            return true;
+
+        return context.MissionHistories
+            .Where(h => h.AccountServerId == accountServerId && h.MissionUniqueId == missionId)
+            .Select(h => h.CompleteTime)
+            .ToList()
+            .Any(t => !IsStale(resetType, t, now));
+    }
+
     private int TickOne(SchaleDataContext context, AccountDBServer account, MissionExcelT mission, long amount)
     {
         var now = account.GameSettings.ServerDateTime();
+        if (IsAlreadyClaimedInWindow(context, account.ServerId, mission.Id, mission.ResetType, now))
+            return 0;
+
         var row = context.MissionProgresses.Local.FirstOrDefault(m => m.AccountServerId == account.ServerId && m.MissionUniqueId == mission.Id)
             ?? context.MissionProgresses.FirstOrDefault(m => m.AccountServerId == account.ServerId && m.MissionUniqueId == mission.Id);
         if (row != null && IsStale(mission.ResetType, row.StartTime, now))

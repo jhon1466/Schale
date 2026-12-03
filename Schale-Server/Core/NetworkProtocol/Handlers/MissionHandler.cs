@@ -93,7 +93,12 @@ public class MissionHandler : ProtocolHandlerBase
             _stateEvaluator.Sync(db, account);
             await db.SaveChangesAsync();
             // Official's account-wide ProgressDBs holds mission + guide-mission rows only. Battle-pass rows (shared MissionProgresses storage, served by BattlePass_MissionList) and event rows never appear here.
-            var missionProgresses = db.GetAccountMissionProgresses(account.ServerId).ToList();
+            var claimedSet = claims.ToHashSet();
+            var missionProgresses = db.GetAccountMissionProgresses(account.ServerId)
+                .Where(p => !claimedSet.Contains(p.MissionUniqueId))
+                .GroupBy(p => p.MissionUniqueId)
+                .Select(g => g.OrderByDescending(p => p.Complete).ThenByDescending(p => p.StartTime).First())
+                .ToList();
             response.ProgressDBs = _mapper.Map<List<MissionProgressDB>>(
                 FilterToMissionScreenIds(missionProgresses));
         }
@@ -287,8 +292,10 @@ public class MissionHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
-        var missionProgress = await db.MissionProgresses
-            .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.MissionUniqueId == request.MissionUniqueId);
+        var matchingProgresses = await db.MissionProgresses
+            .Where(x => x.AccountServerId == account.ServerId && x.MissionUniqueId == request.MissionUniqueId)
+            .ToListAsync();
+        var missionProgress = matchingProgresses.FirstOrDefault(x => x.Complete) ?? matchingProgresses.FirstOrDefault();
 
         if (missionProgress == null)
         {
@@ -319,8 +326,8 @@ public class MissionHandler : ProtocolHandlerBase
         var parcelResolver = await _parcelHandler.BuildParcel(db, account, parcelResultList);
         response.ParcelResultDB = parcelResolver.ParcelResult;
 
-        // Delete progress to mark as claimed
-        db.MissionProgresses.Remove(missionProgress);
+        // Delete all progress rows for this mission id (cleans up any legacy duplicates too)
+        db.MissionProgresses.RemoveRange(matchingProgresses);
 
         var completeTime = account.GameSettings.ServerDateTime();
 
@@ -391,10 +398,13 @@ public class MissionHandler : ProtocolHandlerBase
             .ToList();
 
         // MissionCategory.All is the client's "claim everything" tab value; no excel row ever carries it, so it must bypass the category filter rather than match against it.
+        // The Daily tab displays Daily, DailySudden, and DailyFixed tasks together.
         var targetProgresses = progresses
             .Where(p => missionExcelById.TryGetValue(p.MissionUniqueId, out var missionExcel)
                 && (request.MissionCategory == MissionCategory.All
-                    || missionExcel.Category == request.MissionCategory))
+                    || missionExcel.Category == request.MissionCategory
+                    || (request.MissionCategory == MissionCategory.Daily
+                        && missionExcel.Category is MissionCategory.DailySudden or MissionCategory.DailyFixed)))
             .ToList();
 
         if (targetProgresses.Count == 0)
@@ -408,10 +418,18 @@ public class MissionHandler : ProtocolHandlerBase
             return response;
         }
 
+        // Deduplicate by MissionUniqueId so duplicate progress rows never emit duplicate AddedHistoryDBs entries
+        // (duplicate keys in AddedHistoryDBs crash the client's Mission_MultipleReward handler, suppressing the reward modal and leaving missions stuck).
+        var distinctTargets = targetProgresses
+            .GroupBy(p => p.MissionUniqueId)
+            .Select(g => g.First())
+            .ToList();
+
         var rewardParcels = new List<ParcelResult>();
         var addedHistory = new List<MissionHistoryDB>();
+        var completeTime = account.GameSettings.ServerDateTime();
 
-        foreach (var missionProgress in targetProgresses)
+        foreach (var missionProgress in distinctTargets)
         {
             if (!missionExcelById.TryGetValue(missionProgress.MissionUniqueId, out var missionExcel))
                 continue;
@@ -420,8 +438,6 @@ public class MissionHandler : ProtocolHandlerBase
                 missionExcel.MissionRewardParcelType,
                 missionExcel.MissionRewardParcelId,
                 missionExcel.MissionRewardAmount));
-
-            var completeTime = account.GameSettings.ServerDateTime();
 
             // Persist the claim for the account-wide MissionHistoryUniqueIds; the wire copy carries only the two members official emits.
             db.MissionHistories.Add(new MissionHistoryDBServer
@@ -448,8 +464,8 @@ public class MissionHandler : ProtocolHandlerBase
 
         response.AddedHistoryDBs = addedHistory;
 
-        // Count only the rows that actually were Daily missions (with the All tab, the batch can span every category).
-        var claimedDailyCount = targetProgresses.Count(p =>
+        // Count only the distinct rows that actually were Daily missions (with the All tab, the batch can span every category).
+        var claimedDailyCount = distinctTargets.Count(p =>
             missionExcelById.TryGetValue(p.MissionUniqueId, out var excel)
             && excel.Category == MissionCategory.Daily);
 

@@ -116,12 +116,25 @@ public class ContentSweepHandler : ProtocolHandlerBase
             db.CampaignStageHistories.Update(historyDb);
         }
 
+        var missionProgresses = new List<MissionProgressDB>();
+        if (request.Count > 0)
+        {
+            missionProgresses.AddRange(_missionService.UpdateMissionProgress(
+                db, account, MissionCompleteConditionType.Achieve_ClearCampaignStageCount, request.Count));
+            missionProgresses.AddRange(_missionService.TickCampaignStageDifficulty(
+                db, account, request.StageId, request.Count));
+            missionProgresses.AddRange(_missionService.UpdateMissionProgress(
+                db, account, MissionCompleteConditionType.Reset_ClearSpecificCampaignStageCount, request.Count, request.StageId));
+        }
+
         await db.SaveChangesAsync();
 
         response.ClearParcels = clearParcels;
         response.BonusParcels = bonusParcels;
         response.ParcelResult = parcelResult.ParcelResult;
         response.CampaignStageHistoryDB = historyDb.ToMap(_mapper);
+        if (missionProgresses.Count > 0)
+            response.MissionProgressDBs = missionProgresses;
 
         return response;
     }
@@ -160,11 +173,28 @@ public class ContentSweepHandler : ProtocolHandlerBase
                 ParcelType.AccountExp, 0, stageExcel.StageEnterCostAmount.Sum() * request.Count));
 
         var parcelResult = await _parcelHandler.BuildParcel(db, account, allRewardParcels);
+
+        var missionProgresses = new List<MissionProgressDB>();
+        if (request.Count > 0)
+        {
+            var isCommission = stageExcel.WeekDungeonType is WeekDungeonType.FindGift or WeekDungeonType.Blood;
+            missionProgresses.AddRange(_missionService.UpdateMissionProgress(
+                db, account,
+                isCommission ? MissionCompleteConditionType.Achieve_ClearFindGiftAndBloodDungeonCount : MissionCompleteConditionType.Achieve_ClearChaserDungeonCount,
+                request.Count));
+            missionProgresses.AddRange(_missionService.UpdateMissionProgress(
+                db, account,
+                isCommission ? MissionCompleteConditionType.Reset_ClearGeneralFindGiftAndBloodDungeonCount : MissionCompleteConditionType.Reset_ClearGeneralChaserDungeonCount,
+                request.Count));
+        }
+
         await db.SaveChangesAsync();
 
         response.ClearParcels = clearParcels;
         response.BonusParcels = [];
         response.ParcelResult = parcelResult.ParcelResult;
+        if (missionProgresses.Count > 0)
+            response.MissionProgressDBs = missionProgresses;
 
         return response;
     }
@@ -204,11 +234,23 @@ public class ContentSweepHandler : ProtocolHandlerBase
         allRewardParcels.Add(expParcels.ConvertToAccountExp());
 
         var parcelResult = await _parcelHandler.BuildParcel(db, account, allRewardParcels);
+
+        var missionProgresses = new List<MissionProgressDB>();
+        if (request.Count > 0)
+        {
+            missionProgresses.AddRange(_missionService.UpdateMissionProgress(
+                db, account, MissionCompleteConditionType.Achieve_ClearSchoolDungeonCount, request.Count));
+            missionProgresses.AddRange(_missionService.UpdateMissionProgress(
+                db, account, MissionCompleteConditionType.Reset_ClearGeneralSchoolDungeonCount, request.Count));
+        }
+
         await db.SaveChangesAsync();
 
         response.ClearParcels = clearParcels;
         response.BonusParcels = [];
         response.ParcelResult = parcelResult.ParcelResult;
+        if (missionProgresses.Count > 0)
+            response.MissionProgressDBs = missionProgresses;
 
         return response;
     }
@@ -265,14 +307,12 @@ public class ContentSweepHandler : ProtocolHandlerBase
         var aggregatedParcelForMission = new List<ParcelInfo>();
 
         var parameters = request.MultiSweepParameters?.ToList() ?? [];
-        long totalSweepCount = 0;
+        var missionProgressById = new Dictionary<long, MissionProgressDB>();
 
         foreach (var parameter in parameters)
         {
             if (parameter.SweepCount <= 0)
                 continue;
-
-            totalSweepCount += parameter.SweepCount;
 
             var singleRequest = new ContentSweepRequest
             {
@@ -299,6 +339,12 @@ public class ContentSweepHandler : ProtocolHandlerBase
 
             if (singleResponse.ParcelResult?.ParcelForMission != null)
                 aggregatedParcelForMission.AddRange(singleResponse.ParcelResult.ParcelForMission);
+
+            if (singleResponse.MissionProgressDBs != null)
+            {
+                foreach (var mp in singleResponse.MissionProgressDBs)
+                    missionProgressById[mp.MissionUniqueId] = mp;
+            }
         }
 
         var currency = db.GetAccountCurrencies(account.ServerId).FirstOrDefaultMapTo(_mapper);
@@ -313,20 +359,8 @@ public class ContentSweepHandler : ProtocolHandlerBase
             ParcelForMission = aggregatedParcelForMission
         };
 
-        var missionProgresses = totalSweepCount > 0
-            ? _missionService.UpdateMissionProgress(
-                db,
-                account,
-                MissionCompleteConditionType.Achieve_ClearCampaignStageCount,
-                totalSweepCount)
-            : [];
-
-        // Sweeps count for the "clear N Hard/Normal stages" tasks too.
-        foreach (var parameter in parameters.Where(p => p.SweepCount > 0))
-            missionProgresses.AddRange(_missionService.TickCampaignStageDifficulty(db, account, parameter.StageId, parameter.SweepCount));
-
-        if (missionProgresses.Count > 0)
-            response.MissionProgressDBs = missionProgresses;
+        if (missionProgressById.Count > 0)
+            response.MissionProgressDBs = missionProgressById.Values.ToList();
 
         response.ServerNotification = (account.UnReadMailCount.GetValueOrDefault() > 0)
             ? ServerNotificationFlag.HasUnreadMail
