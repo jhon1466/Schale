@@ -89,10 +89,9 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
             if (healed)
                 await db.SaveChangesAsync();
 
-            // Official omits both keys when there is nothing to list (the first captured sample is bare Protocol + ServerTimeTicks) and never sends
-            // ShiftingCraftInfos at all.
+            // Official omits CraftInfos/PresetSlotDBs/ShiftingCraftInfos when empty.
             response.CraftInfos = craftInfos.Count > 0 ? _mapper.Map<List<CraftInfoDB>>(craftInfos) : null;
-            response.ShiftingCraftInfos = null;
+            response.ShiftingCraftInfos = account.ContentInfo.ShiftingCrafts.Count > 0 ? account.ContentInfo.ShiftingCrafts : null;
             response.PresetSlotDBs = account.ContentInfo.CraftPresets.Count > 0 ? account.ContentInfo.CraftPresets : null;
 
             return response;
@@ -566,19 +565,54 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
             var recipe = _excelService.GetTable<ShiftingCraftRecipeExcelT>().FirstOrDefault(x => x.Id == request.RecipeId)
                 ?? throw new WebAPIException(WebAPIErrorCode.ServerFailedToHandleRequest, $"Unknown shifting recipe {request.RecipeId}");
 
-            // craft count falls out of the fed items' shifting quality against the recipe's per-craft exp, measured before the consume eats the stacks
+            // craft count falls out of the fed items/furniture/equipment shifting quality against the recipe's per-craft exp, measured before the consume eats the stacks
             var itemExcels = _excelService.GetTable<ItemExcelT>();
+            var furnitureExcels = _excelService.GetTable<FurnitureExcelT>();
+            var equipmentExcels = _excelService.GetTable<EquipmentExcelT>();
+            var reqItemInConsume = false;
             long fedExp = 0;
             foreach (var (serverId, count) in request.ConsumeRequestDB?.ConsumeItemServerIdAndCounts ?? new Dictionary<long, long>())
             {
                 var item = db.GetAccountItems(account.ServerId).FirstOrDefault(x => x.ServerId == serverId);
                 if (item != null)
+                {
+                    if (recipe.RequireItemId > 0 && item.UniqueId == recipe.RequireItemId)
+                        reqItemInConsume = true;
                     fedExp += (itemExcels.FirstOrDefault(x => x.Id == item.UniqueId)?.ShiftingCraftQuality ?? 0) * count;
+                }
+            }
+            foreach (var (serverId, count) in request.ConsumeRequestDB?.ConsumeFurnitureServerIdAndCounts ?? new Dictionary<long, long>())
+            {
+                var furniture = db.GetAccountFurnitures(account.ServerId).FirstOrDefault(x => x.ServerId == serverId);
+                if (furniture != null)
+                    fedExp += (furnitureExcels.FirstOrDefault(x => x.Id == furniture.UniqueId)?.ShiftingCraftQuality ?? 0) * count;
+            }
+            foreach (var (serverId, count) in request.ConsumeRequestDB?.ConsumeEquipmentServerIdAndCounts ?? new Dictionary<long, long>())
+            {
+                var equip = db.GetAccountEquipments(account.ServerId).FirstOrDefault(x => x.ServerId == serverId);
+                if (equip != null)
+                    fedExp += (equipmentExcels.FirstOrDefault(x => x.Id == equip.UniqueId)?.ShiftingCraftQuality ?? 0) * count;
             }
             var craftAmount = recipe.IngredientExp > 0 ? System.Math.Max(1, fedExp / recipe.IngredientExp) : 1;
 
             var consumeResult = await _consumeHandler.BuildConsumeResult(
                 db, account, request.ConsumeRequestDB ?? new ConsumeRequestDB());
+
+            var extraCosts = new List<ParcelResult>();
+            if (recipe.RequireItemId > 0 && recipe.RequireItemAmount > 0 && !reqItemInConsume)
+            {
+                var reqItem = db.GetAccountItems(account.ServerId).FirstOrDefault(x => x.UniqueId == recipe.RequireItemId);
+                if (reqItem != null && reqItem.StackCount > 0)
+                    extraCosts.Add(new ParcelResult(ParcelType.Item, recipe.RequireItemId, System.Math.Min(recipe.RequireItemAmount * craftAmount, reqItem.StackCount)));
+            }
+            if (recipe.AdditionalCostParcelType != ParcelType.None && recipe.AdditionalCostParcelId > 0 && recipe.AdditionalCostParcelAmount > 0)
+            {
+                extraCosts.Add(new ParcelResult(recipe.AdditionalCostParcelType, recipe.AdditionalCostParcelId, recipe.AdditionalCostParcelAmount * craftAmount));
+            }
+            if (extraCosts.Count > 0)
+            {
+                await _parcelHandler.BuildParcel(db, account, extraCosts, consumeResult.ParcelResult, isConsume: true);
+            }
 
             var currency = db.GetAccountCurrencies(account.ServerId).FirstOrDefault();
             if (currency != null && recipe.RequireGold > 0)
@@ -600,6 +634,11 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
             var crafts = account.ContentInfo.ShiftingCrafts;
             crafts.RemoveAll(x => x.SlotSequence == request.SlotId);
             crafts.Add(craft);
+
+            var updatedMissions = _missionService.UpdateMissionProgress(
+                db, account, MissionCompleteConditionType.Reset_CraftCount, craftAmount);
+            if (updatedMissions.Count > 0)
+                response.MissionProgressDBs = updatedMissions;
 
             db.Entry(account).Property(x => x.ContentInfo).IsModified = true;
             await db.SaveChangesAsync();
@@ -659,15 +698,22 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
                 throw new WebAPIException(WebAPIErrorCode.ServerFailedToHandleRequest, "Craft is still processing");
 
             var recipe = _excelService.GetTable<ShiftingCraftRecipeExcelT>().FirstOrDefault(x => x.Id == craft.CraftRecipeId);
-            var parcelResolver = await _parcelHandler.BuildParcel(db, account,
-                new ParcelResult(recipe.ResultParcel, recipe.ResultId, recipe.ResultAmount * craft.CraftAmount));
+            if (recipe != null)
+            {
+                var parcelResolver = await _parcelHandler.BuildParcel(db, account,
+                    new ParcelResult(recipe.ResultParcel, recipe.ResultId, recipe.ResultAmount * craft.CraftAmount));
+                response.ParcelResultDB = parcelResolver.ParcelResult;
+            }
+            else
+            {
+                response.ParcelResultDB = new ParcelResultDB();
+            }
 
             crafts.Remove(craft);
             db.Entry(account).Property(x => x.ContentInfo).IsModified = true;
             await db.SaveChangesAsync();
 
-            response.ParcelResultDB = parcelResolver.ParcelResult;
-            response.TargetCraftInfos = crafts.Count > 0 ? crafts : null;
+            response.TargetCraftInfos = crafts;
 
             return response;
         }
@@ -737,7 +783,7 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
             await db.SaveChangesAsync();
 
             response.ParcelResultDB = parcelResolver.ParcelResult;
-            response.CraftInfoDBs = crafts.Count > 0 ? crafts : null;
+            response.CraftInfoDBs = crafts;
 
             return response;
         }
