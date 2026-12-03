@@ -70,6 +70,25 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
                 craftInfos = craftInfos.Except(corrupted).ToList();
             }
 
+            // Auto-heal any existing craft slots whose nodes missed SlotSequence (e.g. Slot 2+ nodes defaulted to 0, causing Craft_SelectNode to target Slot 0).
+            var healed = false;
+            foreach (var slot in craftInfos)
+            {
+                if (slot.Nodes == null) continue;
+                foreach (var n in slot.Nodes)
+                {
+                    if (n.SlotSequence != slot.SlotSequence)
+                    {
+                        n.SlotSequence = slot.SlotSequence;
+                        healed = true;
+                    }
+                }
+                if (healed)
+                    db.CraftInfos.Update(slot);
+            }
+            if (healed)
+                await db.SaveChangesAsync();
+
             // Official omits both keys when there is nothing to list (the first captured sample is bare Protocol + ServerTimeTicks) and never sends
             // ShiftingCraftInfos at all.
             response.CraftInfos = craftInfos.Count > 0 ? _mapper.Map<List<CraftInfoDB>>(craftInfos) : null;
@@ -219,11 +238,12 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
             var node = slot.Nodes.LastOrDefault(x => x.NodeRandomSeed == 0);
             if (node == null && slot.Nodes.Count == 0)
             {
-                node = new CraftNodeDB();
+                node = new CraftNodeDB { SlotSequence = request.SlotId };
                 slot.Nodes.Add(node);
             }
             node ??= slot.Nodes[^1];
 
+            node.SlotSequence = request.SlotId;
             node.NodeLevel += 1;
             node.NodeRandomSeed = Random.Shared.Next(1, int.MaxValue);
             node.LeafNodeIds = RollLeafNodes(node.NodeTier);
@@ -262,6 +282,7 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
             var selected = new CraftNodeDB
             {
                 NodeTier = current.NodeTier + 1,
+                SlotSequence = request.SlotId,
                 NodeId = current.LeafNodeIds[(int)request.LeafNodeIndex],
                 LeafNodeIds = []
             };
@@ -495,7 +516,7 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
                 used.Add(nextSlot);
 
                 // base node first like the manual flow, then one node per activated preset tier; the preset's priority list wins, a random tier node fills in when none of its picks exist
-                var nodes = new List<CraftNodeDB> { new() };
+                var nodes = new List<CraftNodeDB> { new() { SlotSequence = nextSlot } };
                 foreach (var presetNode in activated)
                 {
                     var pick = (presetNode.PriorityNodeIds ?? []).FirstOrDefault(id => nodeExcels.Any(x => x.ID == id));
@@ -506,7 +527,7 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
                             continue;
                         pick = pool[Random.Shared.Next(pool.Count)];
                     }
-                    nodes.Add(new CraftNodeDB { NodeTier = presetNode.NodeTier, NodeId = pick, LeafNodeIds = [] });
+                    nodes.Add(new CraftNodeDB { NodeTier = presetNode.NodeTier, SlotSequence = nextSlot, NodeId = pick, LeafNodeIds = [] });
                 }
 
                 var selectedNodes = nodes.Where(x => x.NodeId != 0).ToList();

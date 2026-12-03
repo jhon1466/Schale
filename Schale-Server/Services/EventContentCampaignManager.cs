@@ -652,7 +652,7 @@ namespace Schale_Server.Services
                 context.CampaignStageHistories.Add(historyDb);
             }
 
-            var dailyLimit = _excelService.GetTable<ConstCommonExcelT>().First().HardAdventurePlayCountRecoverDailyNumber;
+            var dailyLimit = _excelService.GetTable<ConstCommonExcelT>().FirstOrDefault()?.HardAdventurePlayCountRecoverDailyNumber ?? 1;
             if (historyDb.TodayPurchasePlayCountHardStage >= dailyLimit)
                 throw new WebAPIException(WebAPIErrorCode.CampaignStagePlayLimit, $"Stage {stageUniqueId} has no purchases left today");
 
