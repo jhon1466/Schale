@@ -2,6 +2,7 @@ using Schale.FlatData;
 using Schale.Services.Client;
 using Schale.Data.GameModel;
 using Microsoft.EntityFrameworkCore;
+using Schale_Server.Services;
 
 namespace Schale.Commands
 {
@@ -170,30 +171,21 @@ namespace Schale.Commands
 
                 case "battlepass":
                     var battlePassExcel = connection.ExcelTableService.GetTable<BattlePassInfoExcelT>();
+                    var battlePassService = new BattlePassService(connection.ExcelTableService);
+                    var bpNow = account.GameSettings.ServerDateTime();
+                    var maxLevelReached = 0;
+
                     // Every season in the excel, not just the active one.
                     foreach (var season in battlePassExcel)
                     {
-                        var bp = await context.BattlePasses.FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.BattlePassId == season.Id);
-                        if (bp == null)
-                        {
-                            bp = new BattlePassDBServer
-                            {
-                                AccountServerId = account.ServerId,
-                                BattlePassId = season.Id,
-                                LastWeeklyPassExpLimitRefreshDate = DateTime.Now
-                            };
-                            context.BattlePasses.Add(bp);
-                        }
-
-                        bp.PassLevel = 50;
-                        bp.PassExp = 0;
-                        bp.PurchaseGroupId = 1;
-                        bp.ReceiveRewardLevel = 50;
-                        bp.ReceivePurchaseRewardLevel = 50;
+                        var bp = await battlePassService.UnlockSeasonAsync(
+                            context, account.ServerId, season, setMaxLevel: true, bpNow);
+                        if (bp.PassLevel > maxLevelReached)
+                            maxLevelReached = bp.PassLevel;
                     }
-                    
+
                     await context.SaveChangesAsync();
-                    await connection.SendChatMessage("Unlocked Battle Pass (Level 50 + Paid)!");
+                    await connection.SendChatMessage($"Unlocked Battle Pass (Level {maxLevelReached} + Paid Track, all rewards ready to claim)!");
                     break;
 
                 case "mission":

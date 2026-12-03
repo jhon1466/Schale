@@ -28,6 +28,7 @@ public class AccountHandler : ProtocolHandlerBase
     private readonly AttendanceService _attendanceService;
     private readonly ParcelHandler _parcelHandler;
     private readonly CafeManager _cafeManager;
+    private readonly BattlePassService _battlePassService;
 
     public AccountHandler(
         IProtocolHandlerRegistry registry,
@@ -38,7 +39,8 @@ public class AccountHandler : ProtocolHandlerBase
         MissionService missionService,
         AttendanceService attendanceService,
         ParcelHandler parcelHandler,
-        CafeManager cafeManager) : base(registry)
+        CafeManager cafeManager,
+        BattlePassService? battlePassService = null) : base(registry)
     {
         _sessionService = sessionService;
         _excelService = excelService;
@@ -48,6 +50,7 @@ public class AccountHandler : ProtocolHandlerBase
         _attendanceService = attendanceService;
         _parcelHandler = parcelHandler;
         _cafeManager = cafeManager;
+        _battlePassService = battlePassService ?? new BattlePassService(excelService);
     }
 
     [ProtocolHandler(Protocol.Account_CheckNexon)]
@@ -554,41 +557,10 @@ public class AccountHandler : ProtocolHandlerBase
             DailyRecordIdInMailList = []
         };
 
-        var battlePasses = db.BattlePasses.Where(x => x.AccountServerId == account.ServerId && x.PurchaseGroupId != 0).ToList();
-        var battlePassProductList = new List<BattlePassProductPurchaseDB>();
-
-        if (battlePasses.Any())
-        {
-            var productExcels = _excelService.GetTable<ProductExcelT>();
-            var shopCashExcels = _excelService.GetTable<ShopCashExcelT>();
-
-            foreach (var bp in battlePasses)
-            {
-                // A battle pass is sold through a ProductExcel row carrying a ProductBattlePass (28) parcel; the parcel id at that slot is the BattlePassId.
-                var battlePassProducts = productExcels.Where(x => x.ParcelType.Contains(ParcelType.ProductBattlePass)).ToList();
-
-                ProductExcelT product = battlePassProducts.FirstOrDefault(x => {
-                    var idx = x.ParcelType.IndexOf(ParcelType.ProductBattlePass);
-                    return idx >= 0 && idx < x.ParcelId.Count && x.ParcelId[idx] == bp.BattlePassId;
-                });
-
-                if (product != null)
-                {
-                    var shopCash = shopCashExcels.FirstOrDefault(x => x.CashProductId == product.Id);
-                    if (shopCash != null)
-                    {
-                        battlePassProductList.Add(new BattlePassProductPurchaseDB
-                        {
-                            ProductId = shopCash.Id, 
-                            BattlePassId = bp.BattlePassId,
-                            PurchaseBattlePassGroupId = bp.PurchaseGroupId
-                        });
-                        _logger.LogDebug("[AccountHandler] Mapped BP {BattlePassId} -> ShopCash {ShopCashId}", bp.BattlePassId, shopCash.Id);
-                    }
-                }
-            }
-        }
-        billingResponse.BattlePassProductList = battlePassProductList;
+        billingResponse.BattlePassProductList = _battlePassService.BuildPurchasedProductList(
+            db, account.ServerId, account.GameSettings.ServerDateTime(), out var bpModified);
+        if (bpModified)
+            await db.SaveChangesAsync();
         response.BillingPurchaseListByNexonResponse = billingResponse;
 
         response.EventContentPermanentListResponse = new EventContentPermanentListResponse
@@ -876,14 +848,18 @@ public class AccountHandler : ProtocolHandlerBase
             .Any(x => x.Type == MailType.BirthdayMail && x.SendDate.Year == now.Year);
         if (!alreadySent)
         {
-            var constCommon = _excelService.GetTable<ConstCommonExcelT>().First();
+            var constCommon = _excelService.GetTable<ConstCommonExcelT>().FirstOrDefault();
+            var remainDays = constCommon?.BirthdayMailRemainDate ?? 30;
+            var parcelType = constCommon?.BirthdayMailParcelType ?? ParcelType.Currency;
+            var parcelId = constCommon?.BirthdayMailParcelId ?? (long)CurrencyTypes.GemBonus;
+            var parcelAmount = constCommon?.BirthdayMailParcelAmount ?? 1200;
             db.Mails.Add(new MailDBServer
             {
                 AccountServerId = account.ServerId,
                 Type = MailType.BirthdayMail,
                 SendDate = now,
-                ExpireDate = now.AddDays(constCommon.BirthdayMailRemainDate),
-                ParcelInfos = [new ParcelInfo { Key = new ParcelKeyPair { Type = constCommon.BirthdayMailParcelType, Id = constCommon.BirthdayMailParcelId }, Amount = constCommon.BirthdayMailParcelAmount }],
+                ExpireDate = now.AddDays(remainDays),
+                ParcelInfos = [new ParcelInfo { Key = new ParcelKeyPair { Type = parcelType, Id = parcelId }, Amount = parcelAmount }],
                 RemainParcelInfos = new List<ParcelInfo>()
             });
             await db.SaveChangesAsync();

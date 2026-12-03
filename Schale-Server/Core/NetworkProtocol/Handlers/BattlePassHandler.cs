@@ -16,16 +16,19 @@ public class BattlePassHandler : ProtocolHandlerBase
     private readonly ISessionKeyService _sessionService;
     private readonly ExcelTableService _excelTableService;
     private readonly ParcelHandler _parcelHandler;
+    private readonly BattlePassService _battlePassService;
 
     public BattlePassHandler(
         IProtocolHandlerRegistry registry,
         ISessionKeyService sessionService,
         ExcelTableService excelTableService,
-        ParcelHandler parcelHandler) : base(registry)
+        ParcelHandler parcelHandler,
+        BattlePassService? battlePassService = null) : base(registry)
     {
         _sessionService = sessionService;
         _excelTableService = excelTableService;
         _parcelHandler = parcelHandler;
+        _battlePassService = battlePassService ?? new BattlePassService(excelTableService);
     }
 
     [ProtocolHandler(Protocol.BattlePass_Check)]
@@ -35,6 +38,43 @@ public class BattlePassHandler : ProtocolHandlerBase
         BattlePassCheckResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+        var now = account.GameSettings.ServerDateTime();
+
+        var battlePass = await _battlePassService.GetOrCreateAsync(db, account.ServerId, request.BattlePassId, now);
+
+        response.HasNotReceiveReward =
+            battlePass.ReceiveRewardLevel < battlePass.PassLevel ||
+            (_battlePassService.IsPaidUnlocked(battlePass) && battlePass.ReceivePurchaseRewardLevel < battlePass.PassLevel);
+
+        var maxLevel = _battlePassService.GetMaxLevel(request.BattlePassId);
+        if (battlePass.PassLevel < maxLevel)
+        {
+            var bpMissionsById = _excelTableService.GetTable<BattlePassMissionExcelT>()
+                .Where(x => x.BattlePassId == request.BattlePassId)
+                .ToDictionary(x => x.Id, x => x);
+
+            if (bpMissionsById.Count > 0)
+            {
+                var bpMissionIds = bpMissionsById.Keys.ToList();
+                var completedProgresses = await db.MissionProgresses
+                    .Where(x => x.AccountServerId == account.ServerId && x.Complete && bpMissionIds.Contains(x.MissionUniqueId))
+                    .ToListAsync();
+
+                var missionHistories = await db.MissionHistories
+                    .Where(x => x.AccountServerId == account.ServerId && bpMissionIds.Contains(x.MissionUniqueId))
+                    .ToListAsync();
+
+                var claimedSet = missionHistories
+                    .Where(h => bpMissionsById.TryGetValue(h.MissionUniqueId, out var excel) && !IsStale(excel.ResetType, h.CompleteTime, now))
+                    .Select(h => h.MissionUniqueId)
+                    .ToHashSet();
+
+                response.HasCompleteMission = completedProgresses.Any(p =>
+                    !claimedSet.Contains(p.MissionUniqueId) &&
+                    bpMissionsById.TryGetValue(p.MissionUniqueId, out var excel) &&
+                    !IsStale(excel.ResetType, p.StartTime, now));
+            }
+        }
 
         return response;
     }
@@ -46,30 +86,11 @@ public class BattlePassHandler : ProtocolHandlerBase
         BattlePassGetInfoResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+        var now = account.GameSettings.ServerDateTime();
 
-        var battlePass = await db.BattlePasses
-            .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.BattlePassId == request.BattlePassId);
+        var battlePass = await _battlePassService.GetOrCreateAsync(db, account.ServerId, request.BattlePassId, now);
 
-        if (battlePass == null)
-        {
-            battlePass = new BattlePassDBServer
-            {
-                AccountServerId = account.ServerId,
-                BattlePassId = request.BattlePassId,
-                PassLevel = 1,
-                PassExp = 0,
-                PurchaseGroupId = 0,
-                ReceiveRewardLevel = 0,
-                ReceivePurchaseRewardLevel = 0,
-                WeeklyPassExp = 0,
-                LastWeeklyPassExpLimitRefreshDate = account.GameSettings.ServerDateTime()
-            };
-            
-            db.BattlePasses.Add(battlePass);
-            await db.SaveChangesAsync();
-        }
-
-        response.BattlePassInfo = battlePass;
+        response.BattlePassInfo = BattlePassService.ToInfoDB(battlePass);
 
         return response;
     }
@@ -81,27 +102,22 @@ public class BattlePassHandler : ProtocolHandlerBase
         BattlePassReceiveRewardResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+        var now = account.GameSettings.ServerDateTime();
 
-        var battlePass = await db.BattlePasses
-            .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.BattlePassId == request.BattlePassId);
-
-        if (battlePass == null)
-            throw new WebAPIException(WebAPIErrorCode.DataEntityNotFound, "Battle Pass not found");
-
-        var battlePassInfoExcel = _excelTableService.GetTable<BattlePassInfoExcelT>()
-            .FirstOrDefault(x => x.Id == request.BattlePassId);
-
+        var battlePassInfoExcel = _battlePassService.GetSeasonInfo(request.BattlePassId);
         if (battlePassInfoExcel == null)
             throw new WebAPIException(WebAPIErrorCode.BattlePassSeasonNotOpen, "Battle Pass Info not found");
+
+        var battlePass = await _battlePassService.GetOrCreateAsync(db, account.ServerId, request.BattlePassId, now);
 
         var rewardExcels = _excelTableService.GetTable<BattlePassRewardExcelT>();
         var parcels = new List<ParcelInfo>();
 
         if (battlePass.ReceiveRewardLevel < battlePass.PassLevel)
         {
-            var newRewards = rewardExcels.Where(x => 
-                x.RewardGroupId == battlePassInfoExcel.FreeRewardGroupID && 
-                x.Level > battlePass.ReceiveRewardLevel && 
+            var newRewards = rewardExcels.Where(x =>
+                x.RewardGroupId == battlePassInfoExcel.FreeRewardGroupID &&
+                x.Level > battlePass.ReceiveRewardLevel &&
                 x.Level <= battlePass.PassLevel);
 
             foreach (var reward in newRewards)
@@ -115,11 +131,11 @@ public class BattlePassHandler : ProtocolHandlerBase
             battlePass.ReceiveRewardLevel = battlePass.PassLevel;
         }
 
-        if (battlePass.PurchaseGroupId != 0 && battlePass.ReceivePurchaseRewardLevel < battlePass.PassLevel)
+        if (_battlePassService.IsPaidUnlocked(battlePass) && battlePass.ReceivePurchaseRewardLevel < battlePass.PassLevel)
         {
-            var newPaidRewards = rewardExcels.Where(x => 
-                x.RewardGroupId == battlePassInfoExcel.PurchaseRewardGroupID && 
-                x.Level > battlePass.ReceivePurchaseRewardLevel && 
+            var newPaidRewards = rewardExcels.Where(x =>
+                x.RewardGroupId == battlePassInfoExcel.PurchaseRewardGroupID &&
+                x.Level > battlePass.ReceivePurchaseRewardLevel &&
                 x.Level <= battlePass.PassLevel);
 
             foreach (var reward in newPaidRewards)
@@ -133,16 +149,18 @@ public class BattlePassHandler : ProtocolHandlerBase
             battlePass.ReceivePurchaseRewardLevel = battlePass.PassLevel;
         }
 
-        var parcelResultDB = new ParcelResultDB();
-        if (parcels.Any())
+        if (parcels.Count > 0)
         {
-            await _parcelHandler.BuildParcel(db, account, parcels, parcelResultDB);
+            var parcelResolver = await _parcelHandler.BuildParcel(db, account, parcels);
+            response.ParcelResult = parcelResolver.ParcelResult;
+        }
+        else
+        {
+            await db.SaveChangesAsync();
+            response.ParcelResult = new ParcelResultDB();
         }
 
-        await db.SaveChangesAsync();
-
-        response.BattlePassInfo = battlePass;
-        response.ParcelResult = parcelResultDB;
+        response.BattlePassInfo = BattlePassService.ToInfoDB(battlePass);
 
         return response;
     }
@@ -154,20 +172,16 @@ public class BattlePassHandler : ProtocolHandlerBase
         BattlePassBuyLevelResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+        var now = account.GameSettings.ServerDateTime();
 
-        var battlePass = await db.BattlePasses
-            .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.BattlePassId == request.BattlePassId);
+        var battlePass = await _battlePassService.GetOrCreateAsync(db, account.ServerId, request.BattlePassId, now);
 
-        if (battlePass == null)
-            throw new WebAPIException(WebAPIErrorCode.DataEntityNotFound, "Battle Pass not found");
-
-        // Levels are granted free.
-        // Cost (PassLvUpGoodsID / amount per level from BattlePassLevelExcel) is not charged, and the level is not capped against the excel max.
-        battlePass.PassLevel += request.BattlePassBuyLevelCount;
+        // Levels are granted free and capped against BattlePassLevelExcel max level.
+        _battlePassService.AddPassLevels(battlePass, request.BattlePassBuyLevelCount, now);
 
         await db.SaveChangesAsync();
 
-        response.BattlePassInfo = battlePass;
+        response.BattlePassInfo = BattlePassService.ToInfoDB(battlePass);
 
         // Client syncs currency off this response, so echo the current state back.
         var currency = await db.Currencies.FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId);
@@ -192,28 +206,46 @@ public class BattlePassHandler : ProtocolHandlerBase
         BattlePassMissionListResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+        var now = account.GameSettings.ServerDateTime();
 
-        var missionTable = _excelTableService.GetTable<BattlePassMissionExcelT>();
-        var bpMissions = missionTable.Where(x => x.BattlePassId == request.BattlePassId).Select(x => x.Id).ToList();
+        var bpMissionsById = _excelTableService.GetTable<BattlePassMissionExcelT>()
+            .Where(x => x.BattlePassId == request.BattlePassId)
+            .ToDictionary(x => x.Id, x => x);
+
+        var bpMissionIds = bpMissionsById.Keys.ToList();
 
         var missionProgresses = await db.MissionProgresses
-            .Where(x => x.AccountServerId == account.ServerId && bpMissions.Contains(x.MissionUniqueId))
+            .Where(x => x.AccountServerId == account.ServerId && bpMissionIds.Contains(x.MissionUniqueId))
             .ToListAsync();
 
-        response.ProgressDBs = missionProgresses.Select(x => new MissionProgressDB
-        {
-            MissionUniqueId = x.MissionUniqueId,
-            ProgressParameters = x.ProgressParameters,
-            StartTime = x.StartTime,
-            Complete = x.Complete,
-            ServerId = x.ServerId,
-            AccountServerId = x.AccountServerId
-        }).ToList();
+        var missionHistories = await db.MissionHistories
+            .Where(x => x.AccountServerId == account.ServerId && bpMissionIds.Contains(x.MissionUniqueId))
+            .ToListAsync();
 
-        response.MissionHistoryUniqueIds = missionProgresses
-            .Where(x => x.Complete)
-            .Select(x => x.MissionUniqueId)
+        var claimedIds = missionHistories
+            .Where(h => bpMissionsById.TryGetValue(h.MissionUniqueId, out var excel) && !IsStale(excel.ResetType, h.CompleteTime, now))
+            .Select(h => h.MissionUniqueId)
+            .Distinct()
             .ToList();
+        var claimedSet = claimedIds.ToHashSet();
+
+        response.MissionHistoryUniqueIds = claimedIds;
+
+        response.ProgressDBs = missionProgresses
+            .Where(x => !claimedSet.Contains(x.MissionUniqueId)
+                && bpMissionsById.TryGetValue(x.MissionUniqueId, out var excel)
+                && !IsStale(excel.ResetType, x.StartTime, now))
+            .GroupBy(x => x.MissionUniqueId)
+            .Select(g => g.OrderByDescending(x => x.Complete).ThenByDescending(x => x.StartTime).First())
+            .Select(x => new MissionProgressDB
+            {
+                MissionUniqueId = x.MissionUniqueId,
+                ProgressParameters = x.ProgressParameters,
+                StartTime = x.StartTime,
+                Complete = x.Complete,
+                ServerId = x.ServerId,
+                AccountServerId = x.AccountServerId
+            }).ToList();
 
         return response;
     }
@@ -225,6 +257,7 @@ public class BattlePassHandler : ProtocolHandlerBase
         BattlePassMissionSingleRewardResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+        var now = account.GameSettings.ServerDateTime();
 
         var missionExcel = _excelTableService.GetTable<BattlePassMissionExcelT>()
             .FirstOrDefault(x => x.BattlePassId == request.BattlePassId && x.Id == request.MissionUniqueId);
@@ -232,41 +265,50 @@ public class BattlePassHandler : ProtocolHandlerBase
         if (missionExcel == null)
             throw new WebAPIException(WebAPIErrorCode.DataEntityNotFound, "Battle Pass mission not found");
 
-        var missionProgress = await db.MissionProgresses
-            .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.MissionUniqueId == request.MissionUniqueId);
+        var matchingProgresses = await db.MissionProgresses
+            .Where(x => x.AccountServerId == account.ServerId && x.MissionUniqueId == request.MissionUniqueId)
+            .ToListAsync();
 
-        if (missionProgress == null || !missionProgress.Complete)
+        var missionProgress = matchingProgresses.FirstOrDefault(x => x.Complete);
+        if (missionProgress == null)
             throw new WebAPIException(WebAPIErrorCode.MissionCannotComplete, "Battle Pass mission is not complete");
 
-        var battlePass = await db.BattlePasses
-            .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.BattlePassId == request.BattlePassId);
+        var battlePass = await _battlePassService.GetOrCreateAsync(db, account.ServerId, request.BattlePassId, now);
 
-        if (battlePass == null)
-            throw new WebAPIException(WebAPIErrorCode.DataEntityNotFound, "Battle Pass not found");
+        db.MissionProgresses.RemoveRange(matchingProgresses);
 
-        // pass missions pay out in pass exp, not parcels; the level rewards themselves go through ReceiveReward
-        AddPassExp(battlePass, request.BattlePassId, missionExcel.BattlePassExpAmount);
-
-        db.MissionProgresses.Remove(missionProgress);
-
-        var completeTime = account.GameSettings.ServerDateTime();
         db.MissionHistories.Add(new MissionHistoryDBServer
         {
             AccountServerId = account.ServerId,
             MissionUniqueId = missionProgress.MissionUniqueId,
-            CompleteTime = completeTime
+            CompleteTime = now
         });
 
-        await db.SaveChangesAsync();
+        // Pass missions pay out in BattlePassExp parcels; routing through BuildParcel populates DisplaySequence / ParcelForMission so the client shows the reward modal.
+        if (missionExcel.BattlePassExpAmount > 0)
+        {
+            var parcelResolver = await _parcelHandler.BuildParcel(db, account, [
+                new ParcelInfo
+                {
+                    Key = new ParcelKeyPair { Type = ParcelType.BattlePassExp, Id = request.BattlePassId },
+                    Amount = missionExcel.BattlePassExpAmount
+                }
+            ]);
+            response.ParcelResultDB = parcelResolver.ParcelResult;
+        }
+        else
+        {
+            await db.SaveChangesAsync();
+            response.ParcelResultDB = new ParcelResultDB();
+        }
 
         // Official's wire history carries only these two members - the detailed capture shows ServerId and AccountServerId omitted.
         response.AddedHistoryDB = new MissionHistoryDB
         {
             MissionUniqueId = missionProgress.MissionUniqueId,
-            CompleteTime = completeTime
+            CompleteTime = now
         };
-        response.ParcelResultDB = new ParcelResultDB();
-        response.BattlePassInfo = battlePass;
+        response.BattlePassInfo = BattlePassService.ToInfoDB(battlePass);
 
         return response;
     }
@@ -278,6 +320,7 @@ public class BattlePassHandler : ProtocolHandlerBase
         BattlePassMissionMultipleRewardResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+        var now = account.GameSettings.ServerDateTime();
 
         var missionExcels = _excelTableService.GetTable<BattlePassMissionExcelT>()
             .Where(x => x.BattlePassId == request.BattlePassId
@@ -287,54 +330,68 @@ public class BattlePassHandler : ProtocolHandlerBase
         var targetProgresses = db.MissionProgresses
             .Where(x => x.AccountServerId == account.ServerId && x.Complete)
             .ToList()
-            .Where(x => missionExcels.ContainsKey(x.MissionUniqueId))
+            .Where(x => missionExcels.TryGetValue(x.MissionUniqueId, out var excel) && !IsStale(excel.ResetType, x.StartTime, now))
             .ToList();
 
-        var battlePass = await db.BattlePasses
-            .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.BattlePassId == request.BattlePassId);
+        var battlePass = await _battlePassService.GetOrCreateAsync(db, account.ServerId, request.BattlePassId, now);
 
-        if (battlePass == null)
-            throw new WebAPIException(WebAPIErrorCode.DataEntityNotFound, "Battle Pass not found");
+        var distinctTargets = targetProgresses
+            .GroupBy(p => p.MissionUniqueId)
+            .Select(g => g.First())
+            .ToList();
 
         var addedHistory = new List<MissionHistoryDB>();
-        foreach (var progress in targetProgresses)
+        long totalExp = 0;
+        foreach (var progress in distinctTargets)
         {
-            AddPassExp(battlePass, request.BattlePassId, missionExcels[progress.MissionUniqueId].BattlePassExpAmount);
+            totalExp += missionExcels[progress.MissionUniqueId].BattlePassExpAmount;
 
-            var completeTime = account.GameSettings.ServerDateTime();
             db.MissionHistories.Add(new MissionHistoryDBServer
             {
                 AccountServerId = account.ServerId,
                 MissionUniqueId = progress.MissionUniqueId,
-                CompleteTime = completeTime
+                CompleteTime = now
             });
             addedHistory.Add(new MissionHistoryDB
             {
                 MissionUniqueId = progress.MissionUniqueId,
-                CompleteTime = completeTime
+                CompleteTime = now
             });
         }
 
         db.MissionProgresses.RemoveRange(targetProgresses);
-        await db.SaveChangesAsync();
+
+        if (totalExp > 0)
+        {
+            var parcelResolver = await _parcelHandler.BuildParcel(db, account, [
+                new ParcelInfo
+                {
+                    Key = new ParcelKeyPair { Type = ParcelType.BattlePassExp, Id = request.BattlePassId },
+                    Amount = totalExp
+                }
+            ]);
+            response.ParcelResultDB = parcelResolver.ParcelResult;
+        }
+        else
+        {
+            await db.SaveChangesAsync();
+            response.ParcelResultDB = new ParcelResultDB();
+        }
 
         response.AddedHistoryDBs = addedHistory;
-        response.ParcelResultDB = new ParcelResultDB();
-        response.BattlePassInfo = battlePass;
+        response.BattlePassInfo = BattlePassService.ToInfoDB(battlePass);
 
         return response;
     }
 
-    private void AddPassExp(BattlePassDBServer battlePass, long battlePassId, int amount)
+    private static bool IsStale(MissionResetType reset, DateTime timestamp, DateTime now)
     {
-        battlePass.PassExp += amount;
-        battlePass.WeeklyPassExp += amount;
-
-        var needExp = _excelTableService.GetTable<BattlePassInfoExcelT>().FirstOrDefault(x => x.Id == battlePassId)?.NextLvNeedExp ?? 0;
-        while (needExp > 0 && battlePass.PassExp >= needExp)
+        var (day, week) = MissionService.WindowStarts(now);
+        return reset switch
         {
-            battlePass.PassExp -= needExp;
-            battlePass.PassLevel += 1;
-        }
+            MissionResetType.Daily => timestamp < day,
+            MissionResetType.Weekly => timestamp < week,
+            _ => false
+        };
     }
 }

@@ -163,7 +163,36 @@ public class ParcelHandler
                         Log.Debug("Possession Check is not supported");
                         break;
                     case ParcelType.BattlePassExp:
-                        Log.Debug("Battle Pass Exp is not supported");
+                        {
+                            var bpService = new BattlePassService(_excelService);
+                            var bpNow = account.GameSettings.ServerDateTime();
+                            var battlePassId = parcel.Id > 0 ? parcel.Id : (bpService.GetActiveSeason(bpNow)?.Id ?? 0);
+                            if (battlePassId > 0 && parcel.Amount > 0)
+                            {
+                                var bp = context.BattlePasses.FirstOrDefault(x => x.AccountServerId == account.ServerId && x.BattlePassId == battlePassId);
+                                if (bp == null)
+                                {
+                                    bp = new BattlePassDBServer
+                                    {
+                                        AccountServerId = account.ServerId,
+                                        BattlePassId = battlePassId,
+                                        PassLevel = 1,
+                                        PassExp = 0,
+                                        PurchaseGroupId = 0,
+                                        ReceiveRewardLevel = 0,
+                                        ReceivePurchaseRewardLevel = 0,
+                                        WeeklyPassExp = 0,
+                                        LastWeeklyPassExpLimitRefreshDate = bpNow
+                                    };
+                                    context.BattlePasses.Add(bp);
+                                }
+                                bpService.AddPassExp(bp, parcel.Amount, bpNow);
+                                parcelResolver.CreateParcelInfo(new ParcelResult(ParcelType.BattlePassExp, battlePassId, parcel.Amount));
+                            }
+                        }
+                        break;
+                    case ParcelType.StudentFrame:
+                        Log.Debug("StudentFrame parcel {Id} granted (client cosmetic frame)", parcel.Id);
                         break;
                     case ParcelType.SelectedCharacter:
                         Log.Debug("Selected Character is not supported");

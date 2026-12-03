@@ -1,7 +1,7 @@
+using Schale.Data.GameModel;
 using Schale.FlatData;
 using Schale.Services.Client;
-using Schale.Data.GameModel;
-using Microsoft.EntityFrameworkCore;
+using Schale_Server.Services;
 
 namespace Schale.Commands
 {
@@ -16,33 +16,13 @@ namespace Schale.Commands
             var account = context.GetAccount(connection.AccountServerId);
 
             var battlePassExcel = connection.ExcelTableService.GetTable<BattlePassInfoExcelT>();
+            var battlePassService = new BattlePassService(connection.ExcelTableService);
+            var now = account.GameSettings.ServerDateTime();
 
             foreach (var season in battlePassExcel)
             {
-                var bp = await context.BattlePasses.FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.BattlePassId == season.Id);
-                if (bp == null)
-                {
-                    bp = new BattlePassDBServer
-                    {
-                        AccountServerId = account.ServerId,
-                        BattlePassId = season.Id,
-                        PassLevel = 1,
-                        PassExp = 0,
-                        PurchaseGroupId = 0,
-                        ReceiveRewardLevel = 0,
-                        ReceivePurchaseRewardLevel = 0,
-                        WeeklyPassExp = 0,
-                        LastWeeklyPassExpLimitRefreshDate = DateTime.Now
-                    };
-                    context.BattlePasses.Add(bp);
-                }
-
-                // Unlock Paid Track (PurchaseGroupId 1)
-                // Don't change level or exp to allow grinding
-                if (bp.PurchaseGroupId == 0)
-                {
-                    bp.PurchaseGroupId = 1; 
-                }
+                await battlePassService.UnlockSeasonAsync(
+                    context, account.ServerId, season, setMaxLevel: false, now);
             }
 
             await context.SaveChangesAsync();

@@ -7,6 +7,7 @@ namespace Schale_Server.Services
             services.AddSingleton<ParcelHandler>();
             services.AddSingleton<ParcelRefresher>();
             services.AddSingleton<ConsumeHandler>();
+            services.AddSingleton<BattlePassService>();
         }
     }
 }

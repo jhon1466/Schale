@@ -16,16 +16,19 @@ public class BillingHandler : ProtocolHandlerBase
     private readonly ISessionKeyService _sessionService;
     private readonly ExcelTableService _excelTableService;
     private readonly ParcelHandler _parcelHandler;
+    private readonly BattlePassService _battlePassService;
 
     public BillingHandler(
         IProtocolHandlerRegistry registry,
         ISessionKeyService sessionService,
         ExcelTableService excelTableService,
-        ParcelHandler parcelHandler) : base(registry)
+        ParcelHandler parcelHandler,
+        BattlePassService? battlePassService = null) : base(registry)
     {
         _sessionService = sessionService;
         _excelTableService = excelTableService;
         _parcelHandler = parcelHandler;
+        _battlePassService = battlePassService ?? new BattlePassService(excelTableService);
     }
 
     [ProtocolHandler(Protocol.Billing_PurchaseListByNexon)]
@@ -45,60 +48,10 @@ public class BillingHandler : ProtocolHandlerBase
         // Official's standalone response carries this (as [] when empty) and has no IsTeenage key - that's a request-side field.
         response.DailyRecordIdInMailList = [];
         
-        var battlePasses = db.BattlePasses.Where(x => x.AccountServerId == account.ServerId && x.PurchaseGroupId != 0).ToList();
-        var battlePassProductList = new List<BattlePassProductPurchaseDB>();
-
-        if (battlePasses.Any())
-        {
-            var productExcels = _excelTableService.GetTable<ProductExcelT>();
-            var shopCashExcels = _excelTableService.GetTable<ShopCashExcelT>();
-
-            foreach (var bp in battlePasses)
-            {
-                Log.Debug("[BillingHandler] BattlePassId: {BattlePassId}. Total Products: {ProductCount}", bp.BattlePassId, productExcels.Count);
-
-                var battlePassProducts = productExcels.Where(x => x.ParcelType.Contains(ParcelType.ProductBattlePass)).ToList();
-                Log.Debug("[BillingHandler] Found {MatchCount} products containing ProductBattlePass type.", battlePassProducts.Count);
-
-                ProductExcelT product = null;
-                
-                product = battlePassProducts.FirstOrDefault(x => {
-                    var idx = x.ParcelType.IndexOf(ParcelType.ProductBattlePass);
-                    return idx >= 0 && idx < x.ParcelId.Count && x.ParcelId[idx] == bp.BattlePassId;
-                });
-
-                if (product != null)
-                {
-                    var shopCash = shopCashExcels.FirstOrDefault(x => x.CashProductId == product.Id);
-                    
-                    if (shopCash != null)
-                    {
-                        battlePassProductList.Add(new BattlePassProductPurchaseDB
-                        {
-                            ProductId = shopCash.Id, // Billing response expects ShopCashId as ProductId
-                            BattlePassId = bp.BattlePassId,
-                            PurchaseBattlePassGroupId = bp.PurchaseGroupId
-                        });
-                        Log.Debug("[BillingHandler] Mapped BattlePassId {BattlePassId} to ShopCashId {ShopCashId} via ProductId {ProductId}",
-                            bp.BattlePassId, shopCash.Id, product.Id);
-                    }
-                    else
-                    {
-                        Log.Warning("[BillingHandler] ShopCash not found for ProductId: {ProductId} (BattlePassId: {BattlePassId})", product.Id, bp.BattlePassId);
-                    }
-                }
-                else
-                {
-                    Log.Warning("[BillingHandler] No product found for BattlePassId: {BattlePassId} among {CandidateCount} candidates.", bp.BattlePassId, battlePassProducts.Count);
-                }
-            }
-        }
-        else
-        {
-            Log.Debug("[BillingHandler] No BattlePasses found for Account: {AccountServerId} with PurchaseGroupId != 0", account.ServerId);
-        }
-
-        response.BattlePassProductList = battlePassProductList;
+        response.BattlePassProductList = _battlePassService.BuildPurchasedProductList(
+            db, account.ServerId, account.GameSettings.ServerDateTime(), out var bpModified);
+        if (bpModified)
+            await db.SaveChangesAsync();
         response.BattlePassIdInMailList = [];
 
         return response;
@@ -117,30 +70,10 @@ public class BillingHandler : ProtocolHandlerBase
         response.MonthlyProductList = [];
         response.BlockedProductDBs = [];
 
-        var battlePasses = db.BattlePasses.Where(x => x.AccountServerId == account.ServerId && x.PurchaseGroupId != 0).ToList();
-        var battlePassProductList = new List<BattlePassProductPurchaseDB>();
-        if (battlePasses.Any())
-        {
-            var productExcels = _excelTableService.GetTable<ProductExcelT>();
-            var shopCashExcels = _excelTableService.GetTable<ShopCashExcelT>();
-            foreach (var bp in battlePasses)
-            {
-                var product = productExcels.FirstOrDefault(x => {
-                    var idx = x.ParcelType.IndexOf(ParcelType.ProductBattlePass);
-                    return idx >= 0 && idx < x.ParcelId.Count && x.ParcelId[idx] == bp.BattlePassId;
-                });
-                var shopCash = product == null ? null : shopCashExcels.FirstOrDefault(x => x.CashProductId == product.Id);
-                if (shopCash == null) continue;
-
-                battlePassProductList.Add(new BattlePassProductPurchaseDB
-                {
-                    ProductId = shopCash.Id, // Billing response expects ShopCashId as ProductId
-                    BattlePassId = bp.BattlePassId,
-                    PurchaseBattlePassGroupId = bp.PurchaseGroupId
-                });
-            }
-        }
-        response.BattlePassProductList = battlePassProductList;
+        response.BattlePassProductList = _battlePassService.BuildPurchasedProductList(
+            db, account.ServerId, account.GameSettings.ServerDateTime(), out var bpModified);
+        if (bpModified)
+            await db.SaveChangesAsync();
 
         return response;
     }
@@ -178,7 +111,35 @@ public class BillingHandler : ProtocolHandlerBase
             return response;
 
         var shopCash = _excelTableService.GetTable<ShopCashExcelT>().FirstOrDefault(x => x.Id == request.PurchaseOrderId);
-        var product = shopCash == null ? null : _excelTableService.GetTable<ProductExcelT>().FirstOrDefault(x => x.Id == shopCash.CashProductId);
+        if (shopCash == null)
+            return response;
+
+        var now = account.GameSettings.ServerDateTime();
+        var bpPurchase = await _battlePassService.TryApplyCashShopPurchaseAsync(db, account.ServerId, shopCash, now);
+        if (bpPurchase != null)
+        {
+            var bpParcelResult = new ParcelResultDB();
+            if (bpPurchase.BonusParcels.Count > 0)
+                await _parcelHandler.BuildParcel(db, account, bpPurchase.BonusParcels, bpParcelResult);
+
+            await db.SaveChangesAsync();
+
+            response.ParcelResult = bpParcelResult;
+            response.BattlePassInfo = BattlePassService.ToInfoDB(bpPurchase.BattlePass);
+            response.BattlePassProductList = [bpPurchase.ProductPurchase];
+            response.PurchaseCount = 1;
+            response.CountList = [new PurchaseCountDB
+            {
+                ShopCashId = shopCash.Id,
+                PurchaseCount = 1,
+                ResetDate = DateTime.MinValue,
+                PurchaseDate = now,
+                ManualResetDate = null
+            }];
+            return response;
+        }
+
+        var product = _excelTableService.GetTable<ProductExcelT>().FirstOrDefault(x => x.Id == shopCash.CashProductId);
         if (product == null)
             return response;
 
@@ -378,6 +339,24 @@ public class BillingHandler : ProtocolHandlerBase
         var shopCash = shopCashExcels.FirstOrDefault(x => x.Id == request.ShopCashId);
         if (shopCash == null)
             return response;
+
+        var now = account.GameSettings.ServerDateTime();
+        var bpPurchase = await _battlePassService.TryApplyCashShopPurchaseAsync(db, account.ServerId, shopCash, now);
+        if (bpPurchase != null)
+        {
+            var bpParcelResult = new ParcelResultDB();
+            if (bpPurchase.BonusParcels.Count > 0)
+                await _parcelHandler.BuildParcel(db, account, bpPurchase.BonusParcels, bpParcelResult);
+
+            await db.SaveChangesAsync();
+
+            response.ParcelResult = bpParcelResult;
+            response.PurchaseCount = 1;
+            response.shopId = request.ShopCashId.ToString();
+            response.currency = request.CurrencyCode ?? "USD";
+            response.itemPrice = request.CurrencyValue;
+            return response;
+        }
 
         var product = productExcels.FirstOrDefault(x => x.Id == shopCash.CashProductId);
         if (product == null)
