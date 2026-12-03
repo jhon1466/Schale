@@ -24,6 +24,11 @@ public class ShopManager
     private readonly List<PickupDuplicateBonusExcelT> _pickupDuplicateBonusExcels;
     private readonly List<ShopRecruitExcelT> _shopRecruitmentExcels;
     private readonly List<CharacterExcelT> _characterExcels;
+    private readonly Dictionary<long, CharacterExcelT> _charactersById;
+    private readonly Dictionary<long, GachaGroupExcelT> _gachaGroupsById;
+    private readonly Dictionary<long, List<GachaElementExcelT>> _gachaElementsByGroup;
+    private readonly Dictionary<long, List<GachaElementRecursiveExcelT>> _gachaRecursiveByGroup;
+    private readonly Dictionary<long, (List<CharacterExcelT> Ssr, List<CharacterExcelT> Sr, List<CharacterExcelT> R)> _gachaGroupPoolCache = [];
 
     public ShopManager(
         ExcelTableService excelTableService,
@@ -42,6 +47,188 @@ public class ShopManager
         _shopRecruitmentExcels = _excelTableService.GetTable<ShopRecruitExcelT>();
         _characterExcels = _excelTableService.GetTable<CharacterExcelT>()
             .GetReleaseCharacters().ToList();
+        _charactersById = _characterExcels
+            .GroupBy(x => x.Id)
+            .ToDictionary(g => g.Key, g => g.First());
+        _gachaGroupsById = _excelTableService.GetTable<GachaGroupExcelT>()
+            .GroupBy(x => x.ID)
+            .ToDictionary(g => g.Key, g => g.First());
+        _gachaElementsByGroup = _excelTableService.GetTable<GachaElementExcelT>()
+            .GroupBy(x => x.GachaGroupID)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        _gachaRecursiveByGroup = _excelTableService.GetTable<GachaElementRecursiveExcelT>()
+            .GroupBy(x => x.GachaGroupID)
+            .ToDictionary(g => g.Key, g => g.ToList());
+    }
+
+    private long ResolveGoodsGachaAmount(long goodsId, long fallbackAmount)
+    {
+        if (goodsId <= 0)
+            return fallbackAmount;
+
+        var goods = _goodsExcels.FirstOrDefault(x => x.Id == goodsId);
+        if (goods?.ParcelType == null || goods.ParcelAmount == null)
+            return fallbackAmount;
+
+        long total = 0;
+        var count = Math.Min(goods.ParcelType.Count, goods.ParcelAmount.Count);
+        for (int i = 0; i < count; i++)
+        {
+            if (goods.ParcelType[i] == ParcelType.GachaGroup && goods.ParcelAmount[i] > 0)
+                total += goods.ParcelAmount[i];
+        }
+
+        return total > 0 ? total : fallbackAmount;
+    }
+
+    private List<long> ResolveGoodsSlotGroups(ShopRecruitExcelT banner, long goodsId, long gachaAmount)
+    {
+        var effectiveGoodsId = goodsId > 0
+            ? goodsId
+            : (gachaAmount >= 10 && banner.TenGachaGoodsId > 0 ? banner.TenGachaGoodsId : banner.OneGachaGoodsId);
+
+        if (effectiveGoodsId <= 0)
+            return [];
+
+        var goods = _goodsExcels.FirstOrDefault(x => x.Id == effectiveGoodsId);
+        if (goods?.ParcelType == null || goods.ParcelId == null || goods.ParcelAmount == null)
+            return [];
+
+        var slots = new List<long>();
+        var count = Math.Min(goods.ParcelType.Count, Math.Min(goods.ParcelId.Count, goods.ParcelAmount.Count));
+        for (int i = 0; i < count; i++)
+        {
+            if (goods.ParcelType[i] != ParcelType.GachaGroup)
+                continue;
+
+            var repeat = (int)Math.Clamp(goods.ParcelAmount[i], 0, 100);
+            for (int r = 0; r < repeat; r++)
+                slots.Add(goods.ParcelId[i]);
+        }
+
+        return slots;
+    }
+
+    private (List<CharacterExcelT> Ssr, List<CharacterExcelT> Sr, List<CharacterExcelT> R) ResolveGachaGroupPools(long groupId)
+    {
+        lock (_gachaGroupPoolCache)
+        {
+            if (_gachaGroupPoolCache.TryGetValue(groupId, out var cached))
+                return cached;
+        }
+
+        var visited = new HashSet<long>();
+        var ssr = new Dictionary<long, CharacterExcelT>();
+        var sr = new Dictionary<long, CharacterExcelT>();
+        var r = new Dictionary<long, CharacterExcelT>();
+
+        void Walk(long gid)
+        {
+            if (!visited.Add(gid))
+                return;
+
+            if (_gachaGroupsById.TryGetValue(gid, out var grp) && grp.IsRecursive &&
+                _gachaRecursiveByGroup.TryGetValue(gid, out var recs))
+            {
+                foreach (var rec in recs)
+                {
+                    if (rec.ParcelType == ParcelType.GachaGroup)
+                        Walk(rec.ParcelID);
+                }
+            }
+
+            if (_gachaElementsByGroup.TryGetValue(gid, out var elems))
+            {
+                foreach (var el in elems)
+                {
+                    if (el.ParcelType != ParcelType.Character)
+                        continue;
+                    if (!_charactersById.TryGetValue(el.ParcelID, out var ch))
+                        continue;
+
+                    if (el.Rarity == Rarity.SSR || ch.DefaultStarGrade >= 3)
+                        ssr.TryAdd(ch.Id, ch);
+                    else if (el.Rarity == Rarity.SR || ch.DefaultStarGrade == 2)
+                        sr.TryAdd(ch.Id, ch);
+                    else
+                        r.TryAdd(ch.Id, ch);
+                }
+            }
+        }
+
+        Walk(groupId);
+        var result = (ssr.Values.ToList(), sr.Values.ToList(), r.Values.ToList());
+
+        lock (_gachaGroupPoolCache)
+        {
+            _gachaGroupPoolCache[groupId] = result;
+        }
+
+        return result;
+    }
+
+    private CharacterExcelT RollSinglePull(
+        ShopCategoryType categoryType,
+        CharacterExcelT? rateUpChar,
+        List<CharacterExcelT> otherRateUpList,
+        long rateUpSSRRate,
+        long fesSSRRate,
+        long limitedSSRRate,
+        long permanentSSRRate,
+        long srRate,
+        IReadOnlyList<CharacterExcelT> ssrPool,
+        IReadOnlyList<CharacterExcelT> srPool,
+        IReadOnlyList<CharacterExcelT> rPool,
+        bool guaranteedSsr,
+        bool guaranteedSr)
+    {
+        var effectiveSsr = ssrPool.Count > 0 ? ssrPool : _sharedDataCacheService.CharaListSSRNormal;
+        var effectiveSr = srPool.Count > 0 ? srPool : _sharedDataCacheService.CharaListSRNormal;
+        var effectiveR = rPool.Count > 0 ? rPool : _sharedDataCacheService.CharaListRNormal;
+
+        if (guaranteedSsr)
+            return GachaService.GetRandomCharacterId(effectiveSsr);
+
+        var hasRateUp = rateUpSSRRate > 0 && rateUpChar != null && rateUpChar.Id > 0;
+        var isFesBanner = categoryType is ShopCategoryType.FesGacha or ShopCategoryType.SelectPickupFesGacha;
+
+        long rateUpEnd = hasRateUp ? rateUpSSRRate : 0;
+        long fesEnd = rateUpEnd + (isFesBanner ? fesSSRRate : 0);
+        long limitedEnd = fesEnd + limitedSSRRate;
+        long permEnd = limitedEnd + permanentSSRRate;
+        long srEnd = permEnd + srRate;
+
+        var randomNumber = Random.Shared.NextInt64(1000);
+
+        if (randomNumber < rateUpEnd)
+            return rateUpChar!;
+
+        if (randomNumber < fesEnd)
+        {
+            var fesPool = _sharedDataCacheService.CharaListFest.Concat(otherRateUpList).DistinctBy(x => x.Id).ToList();
+            if (fesPool.Count > 0)
+                return GachaService.GetRandomCharacterId(fesPool);
+            return GachaService.GetRandomCharacterId(effectiveSsr);
+        }
+
+        if (randomNumber < limitedEnd)
+        {
+            var limitedPool = _sharedDataCacheService.CharaListUnique.Concat(otherRateUpList).DistinctBy(x => x.Id).ToList();
+            if (limitedPool.Count > 0)
+                return GachaService.GetRandomCharacterId(limitedPool);
+            return GachaService.GetRandomCharacterId(effectiveSsr);
+        }
+
+        if (randomNumber < permEnd)
+        {
+            var excludeRateUp = hasRateUp && effectiveSsr.Count > 1;
+            return GachaService.GetRandomCharacterId(effectiveSsr, rateUpChar?.Id ?? -1, excludeRateUp);
+        }
+
+        if (randomNumber < srEnd || guaranteedSr)
+            return GachaService.GetRandomCharacterId(effectiveSr);
+
+        return GachaService.GetRandomCharacterId(effectiveR);
     }
 
     public async Task<(AccountCurrencyDB, List<ItemDB>?, long)> ConsumeCurrency(
@@ -52,6 +239,7 @@ public class ShopManager
 
         if (req.Cost == null)
         {
+             gachaAmount = ResolveGoodsGachaAmount(req.GoodsId, gachaAmount);
              var currentCurrencyEntity = context.GetAccountCurrencies(account.ServerId).FirstOrDefault();
              var currentCurrencyDB = currentCurrencyEntity?.ToMap(_mapper) ?? new AccountCurrencyDB();
              return (currentCurrencyDB, consumedItems, gachaAmount);
@@ -67,6 +255,7 @@ public class ShopManager
                 _ => 10,
             };
         }
+        gachaAmount = ResolveGoodsGachaAmount(req.GoodsId, gachaAmount);
         var parcelResolver = await _parcelHandler.BuildParcel(context, account, parcelConsume, isConsume: true);
         if (parcelResolver.ParcelResult.ItemDBs.Count > 0)
             consumedItems.AddRange(parcelResolver.ParcelResult.ItemDBs.Values);
@@ -162,18 +351,12 @@ public class ShopManager
             }
         }
 
-        List<ShopCategoryType> allowedGachaTypes =
-        [
-            ShopCategoryType.PickupGacha,
-            ShopCategoryType.LimitedGacha
-        ];
         const int guaranteedSRIndex = 9;
         List<GachaResult> gachaList = new((int)gachaAmount);
         List<ItemDBServer> itemList = [];
-        bool shouldDoGuaranteedSR = true;
-        bool hasSSR = false;
 
-        var (rateUpSSRRate, fesSSRRate, limitedSSRRate, permanentSSRRate, SRRate, isSelector) = GachaService.InitializeGachaRates(characterBanner.CategoryType);
+        var (rateUpSSRRate, fesSSRRate, limitedSSRRate, permanentSSRRate, SRRate, _) = GachaService.InitializeGachaRates(characterBanner.CategoryType);
+        var slotGroups = ResolveGoodsSlotGroups(characterBanner, req.GoodsId, gachaAmount);
 
         var guaranteedCharIdOnce = Core.GachaCommand.GetGuaranteedCharacterId();
         bool guaranteedUsed = false;
@@ -182,6 +365,8 @@ public class ShopManager
         {
             Console.WriteLine($"[ShopManager] Guaranteed character active: {guaranteedCharIdOnce.Value}");
         }
+
+        var customRates = Core.GachaCommand.GetCustomRates();
 
         for (int i = 0; i < gachaAmount; i++)
         {
@@ -192,84 +377,69 @@ public class ShopManager
                 {
                     Console.WriteLine($"[ShopManager] Granting guaranteed character {guaranteedCharIdOnce.Value} on pull {i + 1}");
                     await GachaService.AddGachaResult(context, account, _mapper, guaranteedChar, gachaList, itemList);
-                    hasSSR = true;
                     guaranteedUsed = true;
                     continue;
                 }
             }
 
-            var randomNumber = Random.Shared.NextInt64(1000);
-            var customRates = Core.GachaCommand.GetCustomRates();
-            
-            if (i == 0)
+            IReadOnlyList<CharacterExcelT> slotSsr = ssrCharacterList;
+            IReadOnlyList<CharacterExcelT> slotSr = srCharacterList;
+            IReadOnlyList<CharacterExcelT> slotR = rCharacterList;
+            bool guaranteedSsr = false;
+            bool guaranteedSr = i == guaranteedSRIndex;
+
+            if (i < slotGroups.Count)
             {
-                Console.WriteLine($"[ShopManager] Custom rates count: {customRates.Count}");
+                var (gSsr, gSr, gR) = ResolveGachaGroupPools(slotGroups[i]);
+                if (gSsr.Count > 0 || gSr.Count > 0 || gR.Count > 0)
+                {
+                    if (gSsr.Count > 0) slotSsr = gSsr;
+                    if (gSr.Count > 0) slotSr = gSr;
+                    if (gR.Count > 0) slotR = gR;
+                    guaranteedSsr = gSsr.Count > 0 && gSr.Count == 0 && gR.Count == 0;
+                    guaranteedSr = !guaranteedSsr && gSr.Count > 0 && gR.Count == 0;
+                }
             }
-            
-            if (customRates.Count > 0)
+
+            if (customRates.Count > 0 && !guaranteedSsr)
             {
+                var randomNumber = Random.Shared.NextInt64(1000);
                 double ssrThreshold = customRates.TryGetValue(3, out double ssrRate) ? ssrRate * 10 : 0;
                 double srThreshold = ssrThreshold + (customRates.TryGetValue(2, out double srRate) ? srRate * 10 : 0);
-                double rThreshold = srThreshold + (customRates.TryGetValue(1, out double rRate) ? rRate * 10 : 0);
-                
-                if (i == 0)
-                {
-                    Console.WriteLine($"[ShopManager] Using custom rates: SSR={ssrRate:F2}%, SR={srRate:F2}%, R={rRate:F2}%");
-                    Console.WriteLine($"[ShopManager] Thresholds: SSR={ssrThreshold}, SR={srThreshold}, R={rThreshold}");
-                    Console.WriteLine($"[ShopManager] Random number: {randomNumber}");
-                }
-                
+
                 if (randomNumber < ssrThreshold)
                 {
-                    var currentSSRCharacterList = !characterBanner.CategoryType.Equals(ShopCategoryType.NormalGacha)
-                        ? ssrCharacterList.Concat([rateUpChar]).Concat(otherRateUpList).DistinctBy(x => x.Id).ToList()
-                        : ssrCharacterList;
+                    var currentSSRCharacterList = !characterBanner.CategoryType.Equals(ShopCategoryType.NormalGacha) && rateUpChar.Id > 0
+                        ? slotSsr.Concat([rateUpChar]).Concat(otherRateUpList).DistinctBy(x => x.Id).ToList()
+                        : slotSsr;
                     await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(currentSSRCharacterList), gachaList, itemList);
-                    hasSSR = true;
                 }
-                else if (randomNumber < srThreshold)
+                else if (randomNumber < srThreshold || guaranteedSr)
                 {
-                    await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(srCharacterList), gachaList, itemList);
+                    await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(slotSr), gachaList, itemList);
                 }
                 else
                 {
-                    await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(rCharacterList), gachaList, itemList);
+                    await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(slotR), gachaList, itemList);
                 }
                 continue;
             }
 
-            if (randomNumber < rateUpSSRRate && !characterBanner.CategoryType.Equals(ShopCategoryType.NormalGacha))
-            {
-                await GachaService.AddGachaResult(context, account, _mapper, rateUpChar, gachaList, itemList);
-                hasSSR = true;
-            }
-            else if (randomNumber < rateUpSSRRate && allowedGachaTypes.Contains(characterBanner.CategoryType))
-            {
-                var currentFestCharacterList = festCharacterList.Concat(otherRateUpList).DistinctBy(x => x.Id).ToList();
-                await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(currentFestCharacterList), gachaList, itemList);
-                hasSSR = true;
-            }
-            else if (randomNumber < fesSSRRate && characterBanner.CategoryType.Equals(ShopCategoryType.FesGacha))
-            {
-                var currentFestCharacterList = festCharacterList.Concat(otherRateUpList).DistinctBy(x => x.Id).ToList();
-                await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(currentFestCharacterList), gachaList, itemList);
-                hasSSR = true;
-            }
-            else if (randomNumber < limitedSSRRate && limitedSSRRate > 0)
-            {
-                var currentUniqCharacterList = uniqCharacterList.Concat(otherRateUpList).DistinctBy(x => x.Id).ToList();
-                await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(currentUniqCharacterList), gachaList, itemList);
-                hasSSR = true;
-            }
-            else if (randomNumber < permanentSSRRate)
-            {
-                await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(ssrCharacterList, rateUpChar.Id, true), gachaList, itemList);
-                hasSSR = true;
-            }
-            else if (randomNumber < SRRate || (i == guaranteedSRIndex && shouldDoGuaranteedSR))
-                await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(srCharacterList), gachaList, itemList);
-            else
-                await GachaService.AddGachaResult(context, account, _mapper, GachaService.GetRandomCharacterId(rCharacterList), gachaList, itemList);
+            var pulled = RollSinglePull(
+                characterBanner.CategoryType,
+                rateUpChar,
+                otherRateUpList,
+                rateUpSSRRate,
+                fesSSRRate,
+                limitedSSRRate,
+                permanentSSRRate,
+                SRRate,
+                slotSsr,
+                slotSr,
+                slotR,
+                guaranteedSsr,
+                guaranteedSr);
+            await GachaService.AddGachaResult(context, account, _mapper, pulled, gachaList, itemList);
         }
 
         foreach (var coinId in new[] { characterBanner.RecruitCoinId, characterBanner.RecruitStackItemId }.Where(id => id > 0).Distinct())
@@ -347,27 +517,32 @@ public class ShopManager
 
         if (characterBanner.CategoryType != ShopCategoryType.NormalGacha)
         {
-            var rateUpPickUp = _pickupDuplicateBonusExcels.GetPickupDuplicateBonusByShopId(characterBanner.Id);
-            rateUpChar = _characterExcels.GetCharacter(rateUpPickUp.PickupCharacterId);
-            var otherShopRecruitChars = _shopRecruitmentExcels
-                .GetAssignedCharacterIdShopRecruit().GetAssignedSaleShopRecruit()
-                .GetCategorizedShopRecruit(rateUpPickUp.ShopCategoryType).GetTimelinedShopRecruit(dateTime);
-            var characterIds = otherShopRecruitChars.SelectMany(x => x.InfoCharacterId);
-            foreach (long characterId in characterIds)
+            var rateUpPickUp = _pickupDuplicateBonusExcels.FirstOrDefault(x => x.ShopId == characterBanner.Id);
+            long pickupCharId = rateUpPickUp?.PickupCharacterId ?? 0;
+            if (pickupCharId == 0 && characterBanner.InfoCharacterId?.Count > 0)
+                pickupCharId = characterBanner.InfoCharacterId[0];
+
+            rateUpChar = (pickupCharId > 0 ? _characterExcels.FirstOrDefault(x => x.Id == pickupCharId) : null)
+                ?? ssrCharacterList.First();
+
+            if (rateUpPickUp != null)
             {
-                if (characterId == rateUpChar.Id) continue;
-                var character = _characterExcels.GetCharacter(characterId);
-                if (character != null) otherRateUpList.Add(character);
+                var otherShopRecruitChars = _shopRecruitmentExcels
+                    .GetAssignedCharacterIdShopRecruit().GetAssignedSaleShopRecruit()
+                    .GetCategorizedShopRecruit(rateUpPickUp.ShopCategoryType).GetTimelinedShopRecruit(dateTime);
+                var characterIds = otherShopRecruitChars.SelectMany(x => x.InfoCharacterId);
+                foreach (long characterId in characterIds)
+                {
+                    if (characterId == rateUpChar.Id) continue;
+                    var character = _characterExcels.FirstOrDefault(x => x.Id == characterId);
+                    if (character != null) otherRateUpList.Add(character);
+                }
             }
         }
 
-        List<ShopCategoryType> allowedGachaTypes =
-        [
-            ShopCategoryType.PickupGacha,
-            ShopCategoryType.LimitedGacha
-        ];
         const int guaranteedSRIndex = 9;
-        var (rateUpSSRRate, fesSSRRate, limitedSSRRate, permanentSSRRate, SRRate, isSelector) = GachaService.InitializeGachaRates(characterBanner.CategoryType);
+        var (rateUpSSRRate, fesSSRRate, limitedSSRRate, permanentSSRRate, SRRate, _) = GachaService.InitializeGachaRates(characterBanner.CategoryType);
+        var slotGroups = ResolveGoodsSlotGroups(characterBanner, 0, count >= 10 ? 10 : 1);
 
         // the client only ever asks for the odds-screen sizes; a hand-rolled request shouldn't be able to spin this loop forever
         if (count > 100000) count = 100000;
@@ -381,35 +556,40 @@ public class ShopManager
 
         for (long i = 0; i < count; i++)
         {
-            var randomNumber = Random.Shared.NextInt64(1000);
+            IReadOnlyList<CharacterExcelT> slotSsr = ssrCharacterList;
+            IReadOnlyList<CharacterExcelT> slotSr = srCharacterList;
+            IReadOnlyList<CharacterExcelT> slotR = rCharacterList;
+            bool guaranteedSsr = false;
+            bool guaranteedSr = i % 10 == guaranteedSRIndex;
 
-            if (randomNumber < rateUpSSRRate && !characterBanner.CategoryType.Equals(ShopCategoryType.NormalGacha))
+            if (slotGroups.Count > 0)
             {
-                Tally(rateUpChar);
+                var slotIdx = (int)(i % slotGroups.Count);
+                var (gSsr, gSr, gR) = ResolveGachaGroupPools(slotGroups[slotIdx]);
+                if (gSsr.Count > 0 || gSr.Count > 0 || gR.Count > 0)
+                {
+                    if (gSsr.Count > 0) slotSsr = gSsr;
+                    if (gSr.Count > 0) slotSr = gSr;
+                    if (gR.Count > 0) slotR = gR;
+                    guaranteedSsr = gSsr.Count > 0 && gSr.Count == 0 && gR.Count == 0;
+                    guaranteedSr = !guaranteedSsr && gSr.Count > 0 && gR.Count == 0;
+                }
             }
-            else if (randomNumber < rateUpSSRRate && allowedGachaTypes.Contains(characterBanner.CategoryType))
-            {
-                var currentFestCharacterList = festCharacterList.Concat(otherRateUpList).DistinctBy(x => x.Id).ToList();
-                Tally(GachaService.GetRandomCharacterId(currentFestCharacterList));
-            }
-            else if (randomNumber < fesSSRRate && characterBanner.CategoryType.Equals(ShopCategoryType.FesGacha))
-            {
-                var currentFestCharacterList = festCharacterList.Concat(otherRateUpList).DistinctBy(x => x.Id).ToList();
-                Tally(GachaService.GetRandomCharacterId(currentFestCharacterList));
-            }
-            else if (randomNumber < limitedSSRRate && limitedSSRRate > 0)
-            {
-                var currentUniqCharacterList = uniqCharacterList.Concat(otherRateUpList).DistinctBy(x => x.Id).ToList();
-                Tally(GachaService.GetRandomCharacterId(currentUniqCharacterList));
-            }
-            else if (randomNumber < permanentSSRRate)
-            {
-                Tally(GachaService.GetRandomCharacterId(ssrCharacterList, rateUpChar.Id, true));
-            }
-            else if (randomNumber < SRRate || i % 10 == guaranteedSRIndex)
-                Tally(GachaService.GetRandomCharacterId(srCharacterList));
-            else
-                Tally(GachaService.GetRandomCharacterId(rCharacterList));
+
+            Tally(RollSinglePull(
+                characterBanner.CategoryType,
+                rateUpChar,
+                otherRateUpList,
+                rateUpSSRRate,
+                fesSSRRate,
+                limitedSSRRate,
+                permanentSSRRate,
+                SRRate,
+                slotSsr,
+                slotSr,
+                slotR,
+                guaranteedSsr,
+                guaranteedSr));
         }
 
         return result;

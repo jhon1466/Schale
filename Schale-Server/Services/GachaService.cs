@@ -21,17 +21,26 @@ public class GachaService
         {
             GachaTicketType.Normal => 10,
             GachaTicketType.NormalOnce => 1,
+            GachaTicketType.SelectPickup => 10,
+            GachaTicketType.SelectPickupOnce => 1,
             GachaTicketType.SelectRecruit => 1,
+            GachaTicketType.ThreeStar => 1,
+            GachaTicketType.TwoStar => 1,
+            GachaTicketType.PackageLimitedThreeStar => 1,
             _ => 10,
         };
     }
 
     public static (long, long, long, long, long, bool) InitializeGachaRates(ShopCategoryType characterBannerType)
     {
-        var (rateUpSSRRate, fesSSRRate, limitedSSRRate, permanentSSRRate, SRRate, isSelector) = (0, 0, 0, 0, 0, false);
+        var (rateUpSSRRate, fesSSRRate, limitedSSRRate, permanentSSRRate, SRRate, isSelector) = (0L, 0L, 0L, 0L, 0L, false);
         switch (characterBannerType)
         {
             case ShopCategoryType.NormalGacha:
+            case ShopCategoryType.TicketGacha:
+            case ShopCategoryType.GlobalSpecialGacha:
+            case ShopCategoryType.TutoGacha:
+            case ShopCategoryType.BeforehandGacha:
                 permanentSSRRate = 30;
                 SRRate = 185;
                 break;
@@ -41,9 +50,6 @@ public class GachaService
                 fesSSRRate = 9;
                 permanentSSRRate = 44;
                 SRRate = 185;
-                break;
-            case ShopCategoryType.TicketGacha:
-                isSelector = true;
                 break;
             case ShopCategoryType.LimitedGacha:
             case ShopCategoryType.SelectPickupLimitedGacha:
