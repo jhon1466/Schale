@@ -45,34 +45,75 @@ public class AcademyHandler : ProtocolHandlerBase
         return now < todaysReset ? todaysReset.AddDays(-1) : todaysReset;
     }
 
-    // Lesson tickets refill to the rank-determined cap at the 04:00 game-day boundary; the per-zone schedule records reset with them.
+    // Lesson tickets refill to the rank-determined cap at the 04:00 game-day boundary;
+    // the per-zone schedule records and daily visiting students reset with them.
     private void EnsureDailyTicketRefill(SchaleDataContext db, AccountDBServer account, AcademyDBServer? academy)
     {
-        var currency = db.Currencies.FirstOrDefault(x => x.AccountServerId == account.ServerId);
-        if (currency == null) return;
-
         var now = account.GameSettings.ServerDateTime();
         var reset = LastDailyReset(now);
 
-        var lastUpdate = currency.UpdateTimeDict.TryGetValue(CurrencyTypes.AcademyTicket, out var t)
-            ? t
-            : DateTime.MinValue;
-        if (lastUpdate >= reset) return;
+        var currency = db.Currencies.FirstOrDefault(x => x.AccountServerId == account.ServerId);
+        var ticketResetNeeded = false;
+        if (currency != null)
+        {
+            var lastUpdate = currency.UpdateTimeDict.TryGetValue(CurrencyTypes.AcademyTicket, out var t)
+                ? t
+                : DateTime.MinValue;
+            if (lastUpdate < reset)
+            {
+                ticketResetNeeded = true;
+                var ticketMax = _excelService.GetTable<AcademyTicketExcelT>()
+                    .Where(x => x.LocationRankSum <= currency.AcademyLocationRankSum)
+                    .OrderByDescending(x => x.LocationRankSum)
+                    .FirstOrDefault()?.ScheduleTicktetMax ?? 5;
 
-        var ticketMax = _excelService.GetTable<AcademyTicketExcelT>()
-            .Where(x => x.LocationRankSum <= currency.AcademyLocationRankSum)
-            .OrderByDescending(x => x.LocationRankSum)
-            .FirstOrDefault()?.ScheduleTicktetMax ?? 5;
+                var current = currency.CurrencyDict.TryGetValue(CurrencyTypes.AcademyTicket, out var c) ? c : 0;
+                currency.CurrencyDict[CurrencyTypes.AcademyTicket] = Math.Max(current, ticketMax);
+                currency.UpdateTimeDict[CurrencyTypes.AcademyTicket] = now;
+                db.Currencies.Update(currency);
+            }
+        }
 
-        var current = currency.CurrencyDict.TryGetValue(CurrencyTypes.AcademyTicket, out var c) ? c : 0;
-        currency.CurrencyDict[CurrencyTypes.AcademyTicket] = Math.Max(current, ticketMax);
-        currency.UpdateTimeDict[CurrencyTypes.AcademyTicket] = now;
-        db.Currencies.Update(currency);
+        if (academy == null)
+            return;
 
-        if (academy != null)
+        var academyResetNeeded = ticketResetNeeded || academy.LastUpdate < reset;
+        var visitorsStale = false;
+        if (!academyResetNeeded)
+        {
+            var zones = _excelService.GetTable<AcademyZoneExcelT>();
+            if (academy.ZoneVisitCharacterDBs == null || academy.ZoneVisitCharacterDBs.Count < zones.Count)
+            {
+                visitorsStale = true;
+            }
+            else
+            {
+                // Auto-heal accounts whose visitors were generated once at account creation (only starter students)
+                // and never refreshed after unlocking more characters.
+                var ownedCount = db.GetAccountCharacters(account.ServerId).Count();
+                if (ownedCount >= 10)
+                {
+                    var distinctVisitors = academy.ZoneVisitCharacterDBs.Values
+                        .SelectMany(v => v)
+                        .Select(v => v.UniqueId)
+                        .Distinct()
+                        .Count();
+                    if (distinctVisitors <= 4)
+                        visitorsStale = true;
+                }
+            }
+        }
+
+        if (academyResetNeeded)
         {
             academy.ZoneScheduleGroupRecords = new Dictionary<long, List<long>>();
+            AcademyService.RefreshVisitors(db, _excelService, account.ServerId, academy);
             academy.LastUpdate = now;
+            db.Academies.Update(academy);
+        }
+        else if (visitorsStale)
+        {
+            AcademyService.RefreshVisitors(db, _excelService, account.ServerId, academy);
             db.Academies.Update(academy);
         }
     }

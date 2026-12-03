@@ -50,6 +50,15 @@ namespace Schale.Commands
             }
 
             await context.SaveChangesAsync();
+
+            var academy = context.Academies.FirstOrDefault(x => x.AccountServerId == connection.AccountServerId);
+            if (academy != null)
+            {
+                BlueArchiveAPI.Services.AcademyService.RefreshVisitors(context, connection.ExcelTableService, connection.AccountServerId, academy);
+                context.Academies.Update(academy);
+                await context.SaveChangesAsync();
+            }
+
             await connection.SendChatMessage($"Unlocked {count} characters! Total: {playableCharacters.Count}");
         }
     }

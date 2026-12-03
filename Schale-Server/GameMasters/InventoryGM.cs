@@ -87,6 +87,14 @@ namespace Schale.GameMasters
             context.AddCharacters(account.ServerId, [.. allCharacters]);
             await context.SaveChangesAsync();
 
+            var academy = await context.Academies.FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId);
+            if (academy != null)
+            {
+                BlueArchiveAPI.Services.AcademyService.RefreshVisitors(context, connection.ExcelTableService, account.ServerId, academy);
+                context.Academies.Update(academy);
+                await context.SaveChangesAsync();
+            }
+
             await connection.SendChatMessage("Added all Characters!");
         }
 
@@ -263,11 +271,44 @@ namespace Schale.GameMasters
 
             var itemExcel = connection.ExcelTableService.GetTable<ItemExcelT>();
             var equipmentExcel = connection.ExcelTableService.GetTable<EquipmentExcelT>();
+            var shopRecruitExcel = connection.ExcelTableService.GetTable<ShopRecruitExcelT>();
+            var now = account.GameSettings.ServerDateTime();
 
-            // Time-limited items (ExpirationDateTime) and recruitment tickets only trigger the client's
-            // "An item is expiring" / "unused Choice Ticket" popups, so they are never part of "add all".
-            // Recruitment tickets (RecruitCoin) belong to dated banners, so the client nags "unused Choice Ticket" for them too.
-            static bool Expires(ItemExcelT x) => !string.IsNullOrWhiteSpace(x.ExpirationDateTime) || x.ItemCategory == ItemCategory.RecruitCoin;
+            var activeBannerTicketIds = shopRecruitExcel
+                .Where(s => s.DirectPayInvisibleTokenId > 0
+                    && (string.IsNullOrWhiteSpace(s.SalePeriodFrom) || (DateTime.TryParse(s.SalePeriodFrom, out var from) && from <= now))
+                    && (string.IsNullOrWhiteSpace(s.SalePeriodTo) || (DateTime.TryParse(s.SalePeriodTo, out var to) && to >= now)))
+                .Select(s => s.DirectPayInvisibleTokenId)
+                .ToHashSet();
+
+            // Time-limited items (ExpirationDateTime) and recruitment coins trigger "An item is expiring" popups,
+            // so they are skipped unless they are currently active special/select recruitment tickets.
+            bool IsActiveSpecialTicket(ItemExcelT x)
+            {
+                if (x.GachaTicket == GachaTicketType.None)
+                    return false;
+
+                if (!string.IsNullOrWhiteSpace(x.ExpirationDateTime) &&
+                    DateTime.TryParse(x.ExpirationDateTime, out var exp) &&
+                    exp <= now)
+                    return false;
+
+                return activeBannerTicketIds.Contains(x.Id) || x.GachaTicket is
+                    GachaTicketType.SelectRecruit or
+                    GachaTicketType.StartDash or
+                    GachaTicketType.PackageThreeStar or
+                    GachaTicketType.PackageLimitedThreeStar or
+                    GachaTicketType.PackageAcademyThreeStar or
+                    GachaTicketType.PackagePropertyThreeStar or
+                    GachaTicketType.PackageThreeStar_R88_Explosion or
+                    GachaTicketType.PackageThreeStar_R88_Pierce or
+                    GachaTicketType.PackageThreeStar_R88_Mystic or
+                    GachaTicketType.PackageThreeStar_R88_Sonic;
+            }
+
+            bool Expires(ItemExcelT x) =>
+                x.ItemCategory == ItemCategory.RecruitCoin ||
+                (!string.IsNullOrWhiteSpace(x.ExpirationDateTime) && !IsActiveSpecialTicket(x));
             static long BulkCount(ItemExcelT x) => x.StackableMax - 100 <= 0 ? 1 : (long)Math.Floor((double)x.StackableMax / 2);
 
             // Undo what older builds of this command added: expiring items still holding exactly the bulk amount.
