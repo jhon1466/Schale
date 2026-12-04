@@ -526,7 +526,7 @@ public class ShopHandler : ProtocolHandlerBase
 
         ValidatePurchaseCount(request.PurchaseCount);
 
-        var shopExcel = _excelService.GetTable<ShopExcelT>().FirstOrDefault(x => x.Id == request.ShopUniqueId);
+        var shopExcel = FindShopExcel(request.ShopUniqueId);
         if (shopExcel == null)
             throw new WebAPIException(WebAPIErrorCode.ShopExcelNotFound, $"Shop {request.ShopUniqueId} not found");
 
@@ -567,7 +567,15 @@ public class ShopHandler : ProtocolHandlerBase
 
         if (consumeParcels.Count > 0)
         {
-            await _parcelHandler.BuildParcel(db, account, consumeParcels, isConsume: true);
+            var consumeResolver = await _parcelHandler.BuildParcel(db, account, consumeParcels, isConsume: true);
+            if (consumeResolver.ParcelResult.RemovedItemIds.Count > 0 || consumeResolver.ParcelResult.ItemDBs.Count > 0)
+            {
+                response.ConsumeResultDB = new ConsumeResultDB
+                {
+                    RemovedItemServerIds = consumeResolver.ParcelResult.RemovedItemIds,
+                    UsedItemServerIdAndRemainingCounts = consumeResolver.ParcelResult.ItemDBs.ToDictionary(x => x.Key, x => x.Value.StackCount)
+                };
+            }
         }
 
         var parcelResultDB = new ParcelResultDB();
@@ -723,6 +731,34 @@ public class ShopHandler : ProtocolHandlerBase
         return response;
     }
 
+    private ShopExcelT? FindShopExcel(long shopUniqueId)
+    {
+        var shop = _excelService.GetTable<ShopExcelT>().FirstOrDefault(x => x.Id == shopUniqueId);
+        if (shop != null)
+            return shop;
+
+        var ev = _excelService.GetTable<EventContentShopExcelT>().FirstOrDefault(x => x.Id == shopUniqueId);
+        if (ev == null)
+            return null;
+
+        return new ShopExcelT
+        {
+            Id = ev.Id,
+            LocalizeEtcId = ev.LocalizeEtcId,
+            CategoryType = ev.CategoryType,
+            IsLegacy = ev.IsLegacy,
+            GoodsId = ev.GoodsId,
+            DisplayOrder = ev.DisplayOrder,
+            PurchaseCooltimeMin = ev.PurchaseCooltimeMin,
+            PurchaseCountLimit = ev.PurchaseCountLimit,
+            PurchaseCountResetType = ev.PurchaseCountResetType,
+            BuyReportEventName = ev.BuyReportEventName,
+            RestrictBuyWhenInventoryFull = ev.RestrictBuyWhenInventoryFull,
+            SalePeriodFrom = "",
+            SalePeriodTo = ""
+        };
+    }
+
     // The secret stone shop rides its own protocol (the client's ShopBuyEligmaNetworkTask): each shop row is one character's eleph, eligma in and stones out.
     [ProtocolHandler(Protocol.Shop_BuyEligma)]
     public async Task<ShopBuyEligmaResponse> BuyEligma(
@@ -734,7 +770,7 @@ public class ShopHandler : ProtocolHandlerBase
 
         ValidatePurchaseCount(request.PurchaseCount);
 
-        var shopExcel = _excelService.GetTable<ShopExcelT>().FirstOrDefault(x => x.Id == request.ShopUniqueId);
+        var shopExcel = FindShopExcel(request.ShopUniqueId);
         if (shopExcel == null)
             throw new WebAPIException(WebAPIErrorCode.ShopExcelNotFound, $"Shop {request.ShopUniqueId} not found");
 
