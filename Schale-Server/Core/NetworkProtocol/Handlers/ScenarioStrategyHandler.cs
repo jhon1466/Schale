@@ -225,6 +225,7 @@ public class ScenarioStrategyHandler : ProtocolHandlerBase
         if (!tacticWon)
         {
             if (stageSave.EchelonInfos != null)
+                if (request.Summary?.Group01Summary != null)
                 stageSave.EchelonInfos.Remove(request.Summary.Group01Summary.TeamId);
         }
         else

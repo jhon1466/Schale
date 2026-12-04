@@ -158,20 +158,20 @@ public class WeekDungeonManager
         return CheckIfCleared(summary) ? 1 : 0;
     }
 
-    private static long CalcAllAlive(BattleSummary battleSummary)
+    private static long CalcAllAlive(BattleSummary? battleSummary)
     {
-        if (battleSummary.Group01Summary == null) return 0;
-        foreach (var hero in battleSummary.Group01Summary.Heroes)
+        var heroes = battleSummary?.Group01Summary?.Heroes;
+        if (heroes == null) return battleSummary?.EndType == BattleEndType.Clear ? 1 : 0;
+        foreach (var hero in heroes)
         {
             if (hero.DeadFrame != -1) return 0;
         }
         return 1;
     }
 
-    private static long CalcGetBoxes(BattleSummary battleSummary)
+    private static long CalcGetBoxes(BattleSummary? battleSummary)
     {
-        if (battleSummary.WeekDungeonSummary == null) return 0;
-        return battleSummary.WeekDungeonSummary.FindGifts.First().ClearCount;
+        return battleSummary?.WeekDungeonSummary?.FindGifts?.FirstOrDefault()?.ClearCount ?? 0;
     }
 
     private static long CalcClearTime(BattleSummary battleSummary, long goalSeconds)

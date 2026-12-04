@@ -376,7 +376,7 @@ namespace Schale_Server.Managers
             return parcelInfos;
         }
 
-        private static void CalcStrategySkipStarGoals(CampaignStageHistoryDBServer historyDB, BattleSummary summary)
+        private static void CalcStrategySkipStarGoals(CampaignStageHistoryDBServer historyDB, BattleSummary? summary)
         {
             historyDB.Star1Flag = CalcAllEnemiesDefeated(summary);
             historyDB.Star2Flag = CalcAllEnemiesDefeatedInTime(summary);
@@ -384,26 +384,38 @@ namespace Schale_Server.Managers
             historyDB.ClearTurnRecord = 1;
         }
 
-        private static bool CalcAllEnemiesDefeated(BattleSummary battleSummary)
+        private static bool CalcAllEnemiesDefeated(BattleSummary? battleSummary)
         {
-            if (battleSummary.Group02Summary == null) return false;
-            foreach (var enemy in battleSummary.Group02Summary.Heroes)
+            if (battleSummary == null) return false;
+            var enemies = battleSummary.Group02Summary?.Heroes;
+            if (enemies == null || enemies.Count == 0)
+                return battleSummary.EndType == BattleEndType.Clear;
+
+            foreach (var enemy in enemies)
             {
                 if (enemy.DeadFrame == -1) return false;
             }
             return true;
         }
 
-        private static bool CalcAllEnemiesDefeatedInTime(BattleSummary battleSummary)
+        private static bool CalcAllEnemiesDefeatedInTime(BattleSummary? battleSummary)
         {
-            if (battleSummary.Group02Summary == null) return false;
-            return battleSummary.Group02Summary.Heroes.Last().DeadFrame <= 120 * 30;
+            if (battleSummary == null) return false;
+            var enemies = battleSummary.Group02Summary?.Heroes;
+            if (enemies == null || enemies.Count == 0)
+                return battleSummary.EndType == BattleEndType.Clear && battleSummary.EndFrame <= 120 * 30;
+
+            return enemies.Max(e => e.DeadFrame) <= 120 * 30;
         }
 
-        private static bool CalcAllAlive(BattleSummary battleSummary)
+        private static bool CalcAllAlive(BattleSummary? battleSummary)
         {
-            if (battleSummary.Group01Summary == null) return false;
-            foreach (var hero in battleSummary.Group01Summary.Heroes)
+            if (battleSummary == null) return false;
+            var heroes = battleSummary.Group01Summary?.Heroes;
+            if (heroes == null || heroes.Count == 0)
+                return battleSummary.EndType == BattleEndType.Clear;
+
+            foreach (var hero in heroes)
             {
                 if (hero.DeadFrame != -1) return false;
             }

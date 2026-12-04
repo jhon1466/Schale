@@ -166,7 +166,10 @@ public class SchoolDungeonManager
                 return battleSummary.EndType == BattleEndType.Clear;
 
             case StarGoalType.AllAlive:
-                foreach (var hero in battleSummary.Group01Summary.Heroes)
+                var heroes = battleSummary?.Group01Summary?.Heroes;
+                if (heroes == null)
+                    return battleSummary?.EndType == BattleEndType.Clear;
+                foreach (var hero in heroes)
                 {
                     if (hero.DeadFrame != -1)
                         return false;

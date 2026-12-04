@@ -374,7 +374,7 @@ public class ConcentrateCampaignManager
             HexaMapService.AddHexaDisplayInfo(moveReq.EchelonEntityId, moveReq.DestPosition),
         };
 
-        // Collect strategy objects (e.g. present/gift boxes) located on the destination tile.
+        // Collect / activate strategy objects (gift boxes, stat buffs, heal tiles, beacons) located on the destination tile.
         if (stageSaveData.StrategyObjects is { Count: > 0 })
         {
             var destKey = LocationKey(new HexLocation2D
@@ -391,52 +391,135 @@ public class ConcentrateCampaignManager
                 var strategyExcel = _excelService.GetTable<CampaignStrategyObjectExcelT>()
                     .FirstOrDefault(x => x.Id == landed.Id);
 
-                if (strategyExcel != null &&
-                    strategyExcel.StrategyObjectType is StrategyObjectType.Parcel or StrategyObjectType.ParcelOneTimePerAccount)
+                if (strategyExcel != null)
                 {
-                    stageSaveData.StrategyObjectRewards ??= new Dictionary<long, List<ParcelInfo>>();
-                    stageSaveData.StrategyObjectHistory ??= new List<long>();
-
-                    if (!stageSaveData.StrategyObjectHistory.Contains(landed.Id))
+                    var destLoc = new HexLocation
                     {
-                        if (strategyExcel.StrategyRewardParcelType != ParcelType.None && strategyExcel.StrategyRewardAmount > 0)
-                        {
-                            var parcel = new ParcelInfo
+                        x = moveReq.DestPosition.x,
+                        y = moveReq.DestPosition.y,
+                        z = moveReq.DestPosition.z
+                    };
+
+                    switch (strategyExcel.StrategyObjectType)
+                    {
+                        case StrategyObjectType.Parcel:
+                        case StrategyObjectType.ParcelOneTimePerAccount:
+                            stageSaveData.StrategyObjectRewards ??= new Dictionary<long, List<ParcelInfo>>();
+                            stageSaveData.StrategyObjectHistory ??= new List<long>();
+
+                            if (!stageSaveData.StrategyObjectHistory.Contains(landed.Id))
                             {
-                                Key = new ParcelKeyPair
+                                if (strategyExcel.StrategyRewardParcelType != ParcelType.None && strategyExcel.StrategyRewardAmount > 0)
                                 {
-                                    Type = strategyExcel.StrategyRewardParcelType,
-                                    Id = strategyExcel.StrategyRewardID
-                                },
-                                Amount = strategyExcel.StrategyRewardAmount,
-                                Multiplier = BasisPoint.One,
-                                Probability = BasisPoint.One
-                            };
+                                    var parcel = new ParcelInfo
+                                    {
+                                        Key = new ParcelKeyPair
+                                        {
+                                            Type = strategyExcel.StrategyRewardParcelType,
+                                            Id = strategyExcel.StrategyRewardID
+                                        },
+                                        Amount = strategyExcel.StrategyRewardAmount,
+                                        Multiplier = BasisPoint.One,
+                                        Probability = BasisPoint.One
+                                    };
 
-                            if (!stageSaveData.StrategyObjectRewards.TryGetValue(landed.Id, out var list))
-                            {
-                                list = new List<ParcelInfo>();
-                                stageSaveData.StrategyObjectRewards[landed.Id] = list;
+                                    if (!stageSaveData.StrategyObjectRewards.TryGetValue(landed.Id, out var list))
+                                    {
+                                        list = new List<ParcelInfo>();
+                                        stageSaveData.StrategyObjectRewards[landed.Id] = list;
+                                    }
+                                    list.Add(parcel);
+                                }
+
+                                stageSaveData.StrategyObjectHistory.Add(landed.Id);
                             }
-                            list.Add(parcel);
-                        }
 
-                        stageSaveData.StrategyObjectHistory.Add(landed.Id);
+                            stageSaveData.StrategyObjects.Remove(landed.EntityId);
+                            stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
+                            {
+                                Type = HexaDisplayType.HideStrategy,
+                                EntityId = landed.EntityId,
+                                UniqueId = landed.Id,
+                                Location = destLoc
+                            });
+                            break;
+
+                        case StrategyObjectType.StatBuff:
+                            if (stageSaveData.EchelonInfos != null &&
+                                stageSaveData.EchelonInfos.TryGetValue(moveReq.EchelonEntityId, out var buffUnit) &&
+                                strategyExcel.BuffId > 0)
+                            {
+                                buffUnit.BuffInfos ??= new Dictionary<long, int>();
+                                buffUnit.BuffInfos[strategyExcel.BuffId] = buffUnit.BuffInfos.GetValueOrDefault(strategyExcel.BuffId) + 1;
+                                stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
+                                {
+                                    Type = HexaDisplayType.StatBuff,
+                                    EntityId = buffUnit.EntityId,
+                                    UniqueId = strategyExcel.BuffId,
+                                    Location = destLoc
+                                });
+                            }
+
+                            stageSaveData.StrategyObjects.Remove(landed.EntityId);
+                            stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
+                            {
+                                Type = HexaDisplayType.HideStrategy,
+                                EntityId = landed.EntityId,
+                                UniqueId = landed.Id,
+                                Location = destLoc
+                            });
+                            break;
+
+                        case StrategyObjectType.Heal:
+                            if (stageSaveData.EchelonInfos != null &&
+                                stageSaveData.EchelonInfos.TryGetValue(moveReq.EchelonEntityId, out var healUnit) &&
+                                healUnit.HpInfos != null)
+                            {
+                                foreach (var key in healUnit.HpInfos.Keys.ToList())
+                                {
+                                    if (healUnit.HpInfos[key] > 0)
+                                        healUnit.HpInfos[key] = Math.Min(FullHpRate, healUnit.HpInfos[key] + 5000);
+                                }
+                            }
+
+                            stageSaveData.StrategyObjects.Remove(landed.EntityId);
+                            stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
+                            {
+                                Type = HexaDisplayType.HideStrategy,
+                                EntityId = landed.EntityId,
+                                UniqueId = landed.Id,
+                                Location = destLoc
+                            });
+                            break;
+
+                        case StrategyObjectType.BeaconOneTime:
+                            stageSaveData.StrategyObjects.Remove(landed.EntityId);
+                            stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
+                            {
+                                Type = HexaDisplayType.HideStrategy,
+                                EntityId = landed.EntityId,
+                                UniqueId = landed.Id,
+                                Location = destLoc
+                            });
+                            stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
+                            {
+                                Type = HexaDisplayType.ClearFogOfWar,
+                                EntityId = landed.EntityId,
+                                UniqueId = landed.Id,
+                                Location = destLoc
+                            });
+                            break;
+
+                        case StrategyObjectType.Observatory:
+                            stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
+                            {
+                                Type = HexaDisplayType.ClearFogOfWar,
+                                EntityId = landed.EntityId,
+                                UniqueId = landed.Id,
+                                Location = destLoc
+                            });
+                            break;
                     }
-
-                    stageSaveData.StrategyObjects.Remove(landed.EntityId);
-                    stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
-                    {
-                        Type = HexaDisplayType.HideStrategy,
-                        EntityId = landed.EntityId,
-                        UniqueId = landed.Id,
-                        Location = new HexLocation
-                        {
-                            x = moveReq.DestPosition.x,
-                            y = moveReq.DestPosition.y,
-                            z = moveReq.DestPosition.z
-                        }
-                    });
                 }
             }
         }
@@ -613,6 +696,7 @@ public class ConcentrateCampaignManager
         if (!tacticWon)
         {
             if (stageSaveData.EchelonInfos != null)
+                if (req.Summary?.Group01Summary != null)
                 stageSaveData.EchelonInfos.Remove(req.Summary.Group01Summary.TeamId);
         }
         else
