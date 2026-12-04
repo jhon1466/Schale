@@ -104,8 +104,133 @@ public class MissionHandler : ProtocolHandlerBase
         }
         else
         {
-            // Official omits ProgressDBs entirely on event-scoped calls (nulls are dropped by the serializer); event-mission progress reaches the client through other protocols.
-            response.ProgressDBs = null;
+            var eventId = request.EventContentId.Value;
+            var eventMissions = _excelService.GetTable<EventContentMissionExcelT>()
+                .Where(x => x.EventContentId == eventId)
+                .ToList();
+            var eventMissionIds = eventMissions.Select(x => x.Id).ToHashSet();
+            var claimedSet = claims.ToHashSet();
+
+            // Backfill stage-clear and meta-mission progress from existing stage/mission histories so
+            // already-cleared event stages and missions always show up accurately.
+            if (eventMissions.Count > 0)
+            {
+                var clearedStageIds = db.GetAccountCampaignStageHistories(account.ServerId)
+                    .Where(h => h.IsClearedEver)
+                    .Select(h => h.StageUniqueId)
+                    .ToHashSet();
+
+                var existingProgresses = db.GetAccountMissionProgresses(account.ServerId)
+                    .Where(p => eventMissionIds.Contains(p.MissionUniqueId))
+                    .ToList();
+                var progressById = existingProgresses
+                    .GroupBy(p => p.MissionUniqueId)
+                    .ToDictionary(g => g.Key, g => g.OrderByDescending(p => p.Complete).ThenByDescending(p => p.StartTime).First());
+
+                var now = account.GameSettings.ServerDateTime();
+                var dirty = false;
+
+                foreach (var em in eventMissions)
+                {
+                    if (claimedSet.Contains(em.Id))
+                        continue;
+
+                    if (em.CompleteConditionType == MissionCompleteConditionType.Reset_CompleteStage &&
+                        em.CompleteConditionParameter is { Count: > 0 })
+                    {
+                        var matched = em.CompleteConditionParameter.Where(clearedStageIds.Contains).ToList();
+                        if (matched.Count > 0)
+                        {
+                            if (!progressById.TryGetValue(em.Id, out var prog))
+                            {
+                                prog = new MissionProgressDBServer
+                                {
+                                    AccountServerId = account.ServerId,
+                                    MissionUniqueId = em.Id,
+                                    StartTime = now,
+                                    ProgressParameters = new Dictionary<long, long>()
+                                };
+                                db.MissionProgresses.Add(prog);
+                                progressById[em.Id] = prog;
+                                dirty = true;
+                            }
+                            prog.ProgressParameters ??= new Dictionary<long, long>();
+                            foreach (var sid in matched)
+                            {
+                                if (!prog.ProgressParameters.TryGetValue(sid, out var v) || v < 1)
+                                {
+                                    prog.ProgressParameters[sid] = 1;
+                                    dirty = true;
+                                }
+                            }
+                            if (!prog.Complete && prog.ProgressParameters.Values.Sum() >= Math.Max(1, em.CompleteConditionCount))
+                            {
+                                prog.Complete = true;
+                                dirty = true;
+                            }
+                        }
+                    }
+                }
+
+                // Evaluate Reset_CompleteMission meta-missions for this event
+                foreach (var em in eventMissions)
+                {
+                    if (claimedSet.Contains(em.Id))
+                        continue;
+
+                    if (em.CompleteConditionType == MissionCompleteConditionType.Reset_CompleteMission &&
+                        em.CompleteConditionParameter is { Count: > 0 })
+                    {
+                        var completedIds = em.CompleteConditionParameter
+                            .Where(mid => claimedSet.Contains(mid) || (progressById.TryGetValue(mid, out var p) && p.Complete))
+                            .ToList();
+                        if (completedIds.Count > 0)
+                        {
+                            if (!progressById.TryGetValue(em.Id, out var prog))
+                            {
+                                prog = new MissionProgressDBServer
+                                {
+                                    AccountServerId = account.ServerId,
+                                    MissionUniqueId = em.Id,
+                                    StartTime = now,
+                                    ProgressParameters = new Dictionary<long, long>()
+                                };
+                                db.MissionProgresses.Add(prog);
+                                progressById[em.Id] = prog;
+                                dirty = true;
+                            }
+                            prog.ProgressParameters ??= new Dictionary<long, long>();
+                            foreach (var mid in completedIds)
+                            {
+                                if (!prog.ProgressParameters.TryGetValue(mid, out var v) || v < 1)
+                                {
+                                    prog.ProgressParameters[mid] = 1;
+                                    dirty = true;
+                                }
+                            }
+                            if (!prog.Complete && prog.ProgressParameters.Values.Sum() >= Math.Max(1, em.CompleteConditionCount))
+                            {
+                                prog.Complete = true;
+                                dirty = true;
+                            }
+                        }
+                    }
+                }
+
+                if (dirty)
+                    await db.SaveChangesAsync();
+
+                var eventProgresses = progressById.Values
+                    .Where(p => !claimedSet.Contains(p.MissionUniqueId))
+                    .ToList();
+                response.ProgressDBs = eventProgresses.Count > 0
+                    ? _mapper.Map<List<MissionProgressDB>>(eventProgresses)
+                    : [];
+            }
+            else
+            {
+                response.ProgressDBs = [];
+            }
         }
 
         // Mission_List always carries today's sudden-mission definition, never {}.
@@ -310,17 +435,52 @@ public class MissionHandler : ProtocolHandlerBase
                 $"Mission {request.MissionUniqueId} is not complete");
         }
 
-        // An unknown id falling through with a null excel would still delete the progress row and write a history entry while skipping the reward, leaving the mission permanently unclaimable.
-        var missionExcel = _excelService.GetTable<MissionExcelT>().FirstOrDefault(x => x.Id == request.MissionUniqueId)
-            ?? throw new WebAPIException(WebAPIErrorCode.DataEntityNotFound,
-                $"Mission excel {request.MissionUniqueId} not found");
+        // Look up in MissionExcel first, then fall back to EventContentMissionExcel and GuideMissionExcel.
+        var missionExcel = _excelService.GetTable<MissionExcelT>().FirstOrDefault(x => x.Id == request.MissionUniqueId);
+        List<ParcelType> rewardTypes;
+        List<long> rewardIds;
+        List<int> rewardAmounts;
+        MissionCategory category;
+        long eventContentId = 0;
+
+        if (missionExcel != null)
+        {
+            rewardTypes = missionExcel.MissionRewardParcelType;
+            rewardIds = missionExcel.MissionRewardParcelId;
+            rewardAmounts = missionExcel.MissionRewardAmount;
+            category = missionExcel.Category;
+        }
+        else
+        {
+            var eventMissionExcel = _excelService.GetTable<EventContentMissionExcelT>()
+                .FirstOrDefault(x => x.Id == request.MissionUniqueId);
+            if (eventMissionExcel != null)
+            {
+                rewardTypes = eventMissionExcel.MissionRewardParcelType;
+                rewardIds = eventMissionExcel.MissionRewardParcelId;
+                rewardAmounts = eventMissionExcel.MissionRewardAmount;
+                category = eventMissionExcel.Category;
+                eventContentId = eventMissionExcel.EventContentId;
+            }
+            else
+            {
+                var guideMissionExcel = _excelService.GetTable<GuideMissionExcelT>()
+                    .FirstOrDefault(x => x.Id == request.MissionUniqueId)
+                    ?? throw new WebAPIException(WebAPIErrorCode.DataEntityNotFound,
+                        $"Mission excel {request.MissionUniqueId} not found");
+                rewardTypes = guideMissionExcel.MissionRewardParcelType;
+                rewardIds = guideMissionExcel.MissionRewardParcelId;
+                rewardAmounts = guideMissionExcel.MissionRewardAmount;
+                category = guideMissionExcel.Category;
+            }
+        }
 
         response.MissionProgressDBs = new List<MissionProgressDB>();
 
         var parcelResultList = ParcelResult.ConvertParcelResult(
-            missionExcel.MissionRewardParcelType,
-            missionExcel.MissionRewardParcelId,
-            missionExcel.MissionRewardAmount
+            rewardTypes,
+            rewardIds,
+            rewardAmounts
         );
 
         var parcelResolver = await _parcelHandler.BuildParcel(db, account, parcelResultList);
@@ -348,7 +508,7 @@ public class MissionHandler : ProtocolHandlerBase
 
         await db.SaveChangesAsync();
 
-        if (missionExcel.Category == MissionCategory.Daily)
+        if (category == MissionCategory.Daily)
         {
             var updatedMetaMissions = _missionService.UpdateMissionProgress(
                 db, 
@@ -360,6 +520,13 @@ public class MissionHandler : ProtocolHandlerBase
             // so the client sees the meta-mission progress bar move
             response.MissionProgressDBs = updatedMetaMissions;
             await db.SaveChangesAsync();
+        }
+        else if (eventContentId > 0)
+        {
+            var updatedEventMeta = UpdateEventCompleteMissionMeta(db, account, eventContentId, [request.MissionUniqueId]);
+            if (updatedEventMeta.Count > 0)
+                await db.SaveChangesAsync();
+            response.MissionProgressDBs = updatedEventMeta;
         }
         else
         {
@@ -480,10 +647,84 @@ public class MissionHandler : ProtocolHandlerBase
             if (updatedMetaMissions.Count > 0)
                 response.MissionProgressDBs = updatedMetaMissions;
         }
+        else if (request.EventContentId.GetValueOrDefault() > 0)
+        {
+            var updatedEventMeta = UpdateEventCompleteMissionMeta(
+                db,
+                account,
+                request.EventContentId!.Value,
+                distinctTargets.Select(p => p.MissionUniqueId));
+            if (updatedEventMeta.Count > 0)
+                response.MissionProgressDBs = updatedEventMeta;
+        }
 
         await db.SaveChangesAsync();
 
         return response;
+    }
+
+    private List<MissionProgressDB> UpdateEventCompleteMissionMeta(
+        SchaleDataContext db,
+        AccountDBServer account,
+        long eventContentId,
+        IEnumerable<long> justClaimedIds)
+    {
+        var claimedSet = db.GetAccountMissionHistories(account.ServerId)
+            .Select(x => x.MissionUniqueId)
+            .ToHashSet();
+        foreach (var id in justClaimedIds)
+            claimedSet.Add(id);
+
+        var metaMissions = _excelService.GetTable<EventContentMissionExcelT>()
+            .Where(x => x.EventContentId == eventContentId
+                && x.CompleteConditionType == MissionCompleteConditionType.Reset_CompleteMission
+                && x.CompleteConditionParameter is { Count: > 0 }
+                && !claimedSet.Contains(x.Id))
+            .ToList();
+
+        if (metaMissions.Count == 0)
+            return [];
+
+        var now = account.GameSettings.ServerDateTime();
+        var updated = new List<MissionProgressDB>();
+        var completedProgressIds = db.GetAccountMissionProgresses(account.ServerId)
+            .Where(p => p.Complete)
+            .Select(p => p.MissionUniqueId)
+            .ToHashSet();
+
+        foreach (var meta in metaMissions)
+        {
+            var done = meta.CompleteConditionParameter!
+                .Where(mid => claimedSet.Contains(mid) || completedProgressIds.Contains(mid))
+                .ToList();
+            if (done.Count == 0)
+                continue;
+
+            var prog = db.MissionProgresses.FirstOrDefault(x =>
+                x.AccountServerId == account.ServerId && x.MissionUniqueId == meta.Id);
+            if (prog == null)
+            {
+                prog = new MissionProgressDBServer
+                {
+                    AccountServerId = account.ServerId,
+                    MissionUniqueId = meta.Id,
+                    StartTime = now,
+                    ProgressParameters = new Dictionary<long, long>()
+                };
+                db.MissionProgresses.Add(prog);
+            }
+
+            prog.ProgressParameters ??= new Dictionary<long, long>();
+            foreach (var mid in done)
+                prog.ProgressParameters[mid] = 1;
+
+            if (prog.ProgressParameters.Values.Sum() >= Math.Max(1, meta.CompleteConditionCount))
+                prog.Complete = true;
+
+            updated.Add(prog.ToMap(_mapper));
+        }
+
+        return updated;
     }
 
     [ProtocolHandler(Protocol.Mission_GuideReward)]

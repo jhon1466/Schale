@@ -180,8 +180,11 @@ namespace Schale_Server.Services
                 return (historyDb, parcelRetreat.ParcelResult, new Dictionary<long, List<MissionProgressDB>>());
             }
 
+            var clearTimeSec = req.Summary != null && req.Summary.EndFrame > 0
+                ? (int)Math.Ceiling(req.Summary.EndFrame / 30.0)
+                : (int?)null;
             var eventMissionProgressDBDict = await ProgressEventMissions(
-                context, account, req.EventContentId, req.Summary.StageId);
+                context, account, req.EventContentId, req.Summary!.StageId, clearTimeSec);
 
             var (firstClear, threeStar, drops) = StageRewards(
                 campaignStageExcel.EventContentStageRewardId, grantFirstClear, grantThreeStar);
@@ -288,7 +291,8 @@ namespace Schale_Server.Services
             if (!tacticWon)
             {
                 if (stageSaveData.EchelonInfos != null)
-                    stageSaveData.EchelonInfos.Remove(req.Summary.Group01Summary.TeamId);
+                    if (req.Summary?.Group01Summary != null)
+                stageSaveData.EchelonInfos.Remove(req.Summary.Group01Summary.TeamId);
             }
             else
             {
@@ -699,7 +703,42 @@ namespace Schale_Server.Services
                     stageExcel.EventContentStageRewardId, grantFirstClear, grantThreeStar);
             }
 
-            var granted = firstClear.Concat(drops).Concat(threeStar).ToList();
+            var strategyParcels = new List<ParcelResult>();
+            var strategyRewardsMap = new Dictionary<long, List<ParcelInfo>>();
+            if (isStageClear && save.StrategyObjectRewards is { Count: > 0 })
+            {
+                foreach (var (objId, objParcels) in save.StrategyObjectRewards)
+                {
+                    if (objParcels == null || objParcels.Count == 0) continue;
+                    strategyRewardsMap[objId] = objParcels;
+                    foreach (var p in objParcels)
+                    {
+                        if (p.Key != null && p.Key.Type != ParcelType.None && p.Amount > 0)
+                            strategyParcels.Add(new ParcelResult(p.Key.Type, p.Key.Id, p.Amount));
+                    }
+                }
+            }
+
+            if (isStageClear && save.StrategyObjectHistory is { Count: > 0 })
+            {
+                var existingHistoryIds = context.StrategyObjectHistories
+                    .Where(x => x.AccountServerId == account.ServerId)
+                    .Select(x => x.StrategyObjectId)
+                    .ToHashSet();
+                foreach (var objId in save.StrategyObjectHistory.Distinct())
+                {
+                    if (existingHistoryIds.Add(objId))
+                    {
+                        context.StrategyObjectHistories.Add(new StrategyObjectHistoryDBServer
+                        {
+                            AccountServerId = account.ServerId,
+                            StrategyObjectId = objId
+                        });
+                    }
+                }
+            }
+
+            var granted = firstClear.Concat(drops).Concat(threeStar).Concat(strategyParcels).ToList();
 
             // the debuff bonus is a percentage of the event currency this clear just paid, so it has to be measured against the rolled list and granted alongside it in the one BuildParcel call
             var bonus = stageExcel == null
@@ -717,7 +756,7 @@ namespace Schale_Server.Services
             {
                 FirstClearReward = ToParcelInfos(firstClear),
                 ThreeStarReward = ToParcelInfos(threeStar),
-                StrategyObjectRewards = new Dictionary<long, List<ParcelInfo>>(),
+                StrategyObjectRewards = strategyRewardsMap,
                 EventContentBonusReward = bonusReward,
                 ParcelResultDB = resolver.ParcelResult,
             }, bonusReward);
@@ -835,19 +874,37 @@ namespace Schale_Server.Services
             SchaleDataContext context,
             AccountDBServer account,
             long eventContentId,
-            long stageUniqueId)
+            long stageUniqueId,
+            int? clearTimeSeconds = null)
         {
-            var matchingExcels = _excelService.GetTable<EventContentMissionExcelT>()
-                .GetMissionExcelByEventContentId(eventContentId)
+            var eventMissions = _excelService.GetTable<EventContentMissionExcelT>()
+                .GetMissionExcelByEventContentId(eventContentId);
+            var matchingExcels = eventMissions
                 .GetMissionExcelFromConditionParameter(stageUniqueId);
 
             if (matchingExcels.Count == 0)
                 return new Dictionary<long, List<MissionProgressDB>>();
 
+            var claimedIds = context.GetAccountMissionHistories(account.ServerId)
+                .Select(x => x.MissionUniqueId)
+                .ToHashSet();
+
             var progressDBs = new List<MissionProgressDB>();
+            var newlyCompletedIds = new HashSet<long>();
+            var now = account.GameSettings.ServerDateTime();
 
             foreach (var missionExcel in matchingExcels)
             {
+                if (claimedIds.Contains(missionExcel.Id))
+                    continue;
+
+                if (missionExcel.CompleteConditionType == MissionCompleteConditionType.Reset_ClearEventStageTimeLimitFromSecond)
+                {
+                    if (clearTimeSeconds.HasValue && missionExcel.CompleteConditionCount > 0 &&
+                        clearTimeSeconds.Value > missionExcel.CompleteConditionCount)
+                        continue;
+                }
+
                 var existingMission = await context.MissionProgresses
                     .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.MissionUniqueId == missionExcel.Id);
 
@@ -857,7 +914,7 @@ namespace Schale_Server.Services
                     {
                         AccountServerId = account.ServerId,
                         MissionUniqueId = missionExcel.Id,
-                        StartTime = account.GameSettings.ServerDateTime(),
+                        StartTime = now,
                         ProgressParameters = new Dictionary<long, long>()
                     };
                     context.MissionProgresses.Add(existingMission);
@@ -866,11 +923,67 @@ namespace Schale_Server.Services
                 existingMission.ProgressParameters ??= new Dictionary<long, long>();
                 existingMission.ProgressParameters[stageUniqueId] = 1;
 
-                var conditionCount = Math.Max(1, missionExcel.CompleteConditionCount);
-                if (existingMission.ProgressParameters.Values.Sum() >= conditionCount)
+                if (missionExcel.CompleteConditionType == MissionCompleteConditionType.Reset_ClearEventStageTimeLimitFromSecond)
+                {
                     existingMission.Complete = true;
+                    newlyCompletedIds.Add(missionExcel.Id);
+                }
+                else
+                {
+                    var conditionCount = Math.Max(1, missionExcel.CompleteConditionCount);
+                    if (existingMission.ProgressParameters.Values.Sum() >= conditionCount)
+                    {
+                        existingMission.Complete = true;
+                        newlyCompletedIds.Add(missionExcel.Id);
+                    }
+                }
 
                 progressDBs.Add(existingMission.ToMap(_mapper));
+            }
+
+            // Update Reset_CompleteMission meta-missions for this event if any sub-mission just completed.
+            if (newlyCompletedIds.Count > 0)
+            {
+                var completedProgressIds = context.GetAccountMissionProgresses(account.ServerId)
+                    .Where(p => p.Complete)
+                    .Select(p => p.MissionUniqueId)
+                    .ToHashSet();
+                completedProgressIds.UnionWith(newlyCompletedIds);
+
+                foreach (var meta in eventMissions.Where(x =>
+                    x.CompleteConditionType == MissionCompleteConditionType.Reset_CompleteMission &&
+                    x.CompleteConditionParameter is { Count: > 0 } &&
+                    !claimedIds.Contains(x.Id)))
+                {
+                    var done = meta.CompleteConditionParameter!
+                        .Where(mid => claimedIds.Contains(mid) || completedProgressIds.Contains(mid))
+                        .ToList();
+                    if (done.Count == 0)
+                        continue;
+
+                    var metaProg = await context.MissionProgresses
+                        .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.MissionUniqueId == meta.Id);
+                    if (metaProg == null)
+                    {
+                        metaProg = new MissionProgressDBServer
+                        {
+                            AccountServerId = account.ServerId,
+                            MissionUniqueId = meta.Id,
+                            StartTime = now,
+                            ProgressParameters = new Dictionary<long, long>()
+                        };
+                        context.MissionProgresses.Add(metaProg);
+                    }
+
+                    metaProg.ProgressParameters ??= new Dictionary<long, long>();
+                    foreach (var mid in done)
+                        metaProg.ProgressParameters[mid] = 1;
+
+                    if (metaProg.ProgressParameters.Values.Sum() >= Math.Max(1, meta.CompleteConditionCount))
+                        metaProg.Complete = true;
+
+                    progressDBs.Add(metaProg.ToMap(_mapper));
+                }
             }
 
             return new Dictionary<long, List<MissionProgressDB>>
@@ -906,12 +1019,12 @@ namespace Schale_Server.Services
             context.CampaignStageHistories.Update(existHistoryDb);
         }
 
-        private bool CheckIfCleared(BattleSummary summary)
+        private bool CheckIfCleared(BattleSummary? summary)
         {
-            return !summary.IsAbort && summary.EndType == BattleEndType.Clear;
+            return summary != null && !summary.IsAbort && summary.EndType == BattleEndType.Clear;
         }
 
-        private void CalcStrategySkipStarGoals(CampaignStageHistoryDBServer historyDB, BattleSummary summary)
+        private void CalcStrategySkipStarGoals(CampaignStageHistoryDBServer historyDB, BattleSummary? summary)
         {
             historyDB.Star1Flag = CalcAllEnemiesDefeated(summary);
             historyDB.Star2Flag = CalcAllEnemiesDefeatedInTime(summary);
@@ -919,11 +1032,14 @@ namespace Schale_Server.Services
             historyDB.ClearTurnRecord = 1;
         }
 
-        private bool CalcAllEnemiesDefeated(BattleSummary battleSummary)
+        private bool CalcAllEnemiesDefeated(BattleSummary? battleSummary)
         {
-            if (battleSummary.Group02Summary == null) return false;
+            if (battleSummary == null) return false;
+            var enemies = battleSummary.Group02Summary?.Heroes;
+            if (enemies == null || enemies.Count == 0)
+                return battleSummary.EndType == BattleEndType.Clear;
 
-            foreach (var enemy in battleSummary.Group02Summary.Heroes)
+            foreach (var enemy in enemies)
             {
                 if (enemy.DeadFrame == -1) return false;
             }
@@ -931,21 +1047,24 @@ namespace Schale_Server.Services
             return true;
         }
 
-        private bool CalcAllEnemiesDefeatedInTime(BattleSummary battleSummary)
+        private bool CalcAllEnemiesDefeatedInTime(BattleSummary? battleSummary)
         {
-            if (battleSummary.Group02Summary == null) return false;
+            if (battleSummary == null) return false;
+            var enemies = battleSummary.Group02Summary?.Heroes;
+            if (enemies == null || enemies.Count == 0)
+                return battleSummary.EndType == BattleEndType.Clear && battleSummary.EndFrame <= 120 * 30;
 
-            var lastEnemy = battleSummary.Group02Summary.Heroes.LastOrDefault();
-            if (lastEnemy == null) return false;
-
-            return lastEnemy.DeadFrame <= 120 * 30;
+            return enemies.Max(e => e.DeadFrame) <= 120 * 30;
         }
 
-        private bool CalcAllAlive(BattleSummary battleSummary)
+        private bool CalcAllAlive(BattleSummary? battleSummary)
         {
-            if (battleSummary.Group01Summary == null) return false;
+            if (battleSummary == null) return false;
+            var heroes = battleSummary.Group01Summary?.Heroes;
+            if (heroes == null || heroes.Count == 0)
+                return battleSummary.EndType == BattleEndType.Clear;
 
-            foreach (var hero in battleSummary.Group01Summary.Heroes)
+            foreach (var hero in heroes)
             {
                 if (hero.DeadFrame != -1) return false;
             }

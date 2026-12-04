@@ -151,7 +151,7 @@ public class EventContentCampaignHandler : ProtocolHandlerBase
         var (historyDb, parcelResultDb, existingMission) = await _eventContentCampaignManager
             .EventContentMainGroundStageResult(db, account, request);
 
-        response.TacticRank = 0;
+        response.TacticRank = historyDb.Star1Flag && historyDb.Star2Flag && historyDb.Star3Flag ? 3 : 2;
         response.CampaignStageHistoryDB = historyDb.ToMap(_mapper);
         response.LevelUpCharacterDBs = new List<CharacterDB>();
         response.ParcelResultDB = parcelResultDb;
