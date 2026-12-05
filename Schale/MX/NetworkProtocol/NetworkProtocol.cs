@@ -6281,6 +6281,7 @@ namespace Schale.MX.NetworkProtocol
     public class ScenarioListResponse : ResponsePacket
     {
         public override Protocol Protocol { get => Protocol.Scenario_List; }
+        public List<long>? ScenarioHistoryIds { get; set; }
         public List<ScenarioHistoryDB>? ScenarioHistoryDBs { get; set; }
         public List<ScenarioGroupHistoryDB>? ScenarioGroupHistoryDBs { get; set; }
         public List<ScenarioCollectionDB>? ScenarioCollectionDBs { get; set; }
@@ -6296,6 +6297,7 @@ namespace Schale.MX.NetworkProtocol
     public class ScenarioClearResponse : ResponsePacket
     {
         public override Protocol Protocol { get => Protocol.Scenario_Clear; }
+        public long ScenarioHistoryId { get; set; }
         public ScenarioHistoryDB? ScenarioHistoryDB { get; set; }
         public ParcelResultDB? ParcelResultDB { get; set; }
         public List<ScenarioCollectionDB>? ScenarioCollectionDBs { get; set; }

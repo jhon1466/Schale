@@ -520,9 +520,11 @@ public class AccountHandler : ProtocolHandlerBase
             MomoTalkOutLineDBs = momoTalkOutlines.ToMapList(_mapper)
         };
 
+        var scenarioHistories = db.GetAccountScenarioHistories(account.ServerId).ToList();
         response.ScenarioListResponse = new ScenarioListResponse
         {
-            ScenarioHistoryDBs = db.GetAccountScenarioHistories(account.ServerId).ToMapList(_mapper),
+            ScenarioHistoryIds = scenarioHistories.Select(x => x.ScenarioUniqueId).Distinct().ToList(),
+            ScenarioHistoryDBs = scenarioHistories.ToMapList(_mapper),
             ScenarioGroupHistoryDBs = db.GetAccountScenarioGroupHistories(account.ServerId).ToMapList(_mapper)
         };
 
