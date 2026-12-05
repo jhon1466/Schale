@@ -66,7 +66,7 @@ export function QuickActions(props: { uid: string; notify: Notify }) {
     ['fa-solid fa-list-check', t().missions, ['unlockall mission']],
     ['fa-solid fa-ticket', t().bp, ['unlockall battlepass']],
     ['fa-solid fa-shield-halved', t().equip, ['giveallequip']],
-    ['fa-solid fa-box-open', t().inv, ['inventory add items', 'inventory add gears', 'inventory add emblems']],
+    ['fa-solid fa-box-open', t().inv, ['inventory add items', 'inventory add gears', 'inventory add emblems', 'inventory add furnitures']],
     ['fa-solid fa-couch', t().furniture, ['inventory add furnitures']],
     ['fa-solid fa-coins', t().maxcur, 'currency'],
   ];
