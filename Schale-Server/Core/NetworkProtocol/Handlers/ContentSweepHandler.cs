@@ -20,6 +20,7 @@ public class ContentSweepHandler : ProtocolHandlerBase
 {
     private readonly ISessionKeyService _sessionService;
     private readonly ExcelTableService _excelService;
+    private readonly EventContentCampaignManager _eventContentCampaignManager;
     private readonly ParcelHandler _parcelHandler;
     private readonly CampaignManager _campaignManager;
     private readonly MissionService _missionService;
@@ -32,8 +33,10 @@ public class ContentSweepHandler : ProtocolHandlerBase
         ParcelHandler parcelHandler,
         CampaignManager campaignManager,
         MissionService missionService,
-        IMapper mapper) : base(registry)
+        IMapper mapper,
+        EventContentCampaignManager eventContentCampaignManager) : base(registry)
     {
+        _eventContentCampaignManager = eventContentCampaignManager;
         _sessionService = sessionService;
         _excelService = excelService;
         _parcelHandler = parcelHandler;
@@ -54,8 +57,28 @@ public class ContentSweepHandler : ProtocolHandlerBase
         {
             ContentType.WeekDungeon => await SweepWeekDungeon(db, account, request, response),
             ContentType.SchoolDungeon => await SweepSchoolDungeon(db, account, request, response),
+            ContentType.EventContentMainStage or ContentType.EventContent => await SweepEventStage(db, account, request, response),
+            _ when request.EventContentId > 0 => await SweepEventStage(db, account, request, response),
             _ => await SweepCampaign(db, account, request, response)
         };
+    }
+
+    private async Task<ContentSweepResponse> SweepEventStage(
+        SchaleDataContext db,
+        AccountDBServer account,
+        ContentSweepRequest request,
+        ContentSweepResponse response)
+    {
+        var (history, parcelResult, clearParcels, eventMissions) = await _eventContentCampaignManager.SweepEventStage(
+            db, account, request.EventContentId, request.StageId, request.Count);
+
+        response.ClearParcels = clearParcels;
+        response.BonusParcels = [];
+        response.EventContentBonusParcels = clearParcels.Select(_ => new List<ParcelInfo>()).ToList();
+        response.ParcelResult = parcelResult;
+        response.CampaignStageHistoryDB = history.ToMap(_mapper);
+        response.EventMissionProgressDBDict = eventMissions;
+        return response;
     }
 
     private async Task<ContentSweepResponse> SweepCampaign(

@@ -764,6 +764,67 @@ namespace Schale_Server.Services
 
         // One reward group holds every row for the stage and the tag is what separates them: FirstClear and the event's permanent-reward row pay once per account, ThreeStar once when all three stars are lit, and everything else is the per-clear drop table rolled against RewardProb.
         // Rolling the whole group instead pays the once-per-account rows again on every single clear.
+        /// <summary>
+        /// Sweep of an already cleared event stage: pays the entry cost for every run and rolls the stage's per-run drop table
+        /// (no first-clear or three-star rewards), plus the account exp the cleared run gives. Before this, event sweeps fell
+        /// through to the campaign sweep, which looked the stage up in CampaignStageExcel, threw, and sent the client back to
+        /// the title screen.
+        /// </summary>
+        public async Task<(CampaignStageHistoryDBServer History, ParcelResultDB ParcelResult, List<List<ParcelInfo>> ClearParcels,
+            Dictionary<long, List<MissionProgressDB>> EventMissions)> SweepEventStage(
+                SchaleDataContext context,
+                AccountDBServer account,
+                long eventContentId,
+                long stageId,
+                long count)
+        {
+            var stageExcel = _excelService.GetTable<EventContentStageExcelT>().GetEventContentStageId(stageId);
+            var dateTime = account.GameSettings.ServerDateTime();
+
+            var cost = new ParcelResult(stageExcel.StageEnterCostType, stageExcel.StageEnterCostId, stageExcel.StageEnterCostAmount * count);
+            await _parcelHandler.BuildParcel(context, account, cost, isConsume: true);
+
+            var clearParcels = new List<List<ParcelInfo>>();
+            var rewards = new List<ParcelResult>();
+            for (var i = 0; i < count; i++)
+            {
+                var (_, _, drops) = StageRewards(stageExcel.EventContentStageRewardId, false, false);
+                clearParcels.Add(drops.SelectMany(d => ParcelInfo.CreateParcelInfo(d.Type, d.Id, d.Amount)).ToList());
+                rewards.AddRange(drops);
+            }
+            rewards.Add(new ParcelResult(ParcelType.AccountExp, 0, stageExcel.StageEnterCostAmount * count));
+            var resolver = await _parcelHandler.BuildParcel(context, account, rewards);
+
+            var history = await context.CampaignStageHistories
+                .FirstOrDefaultAsync(x => x.AccountServerId == account.ServerId && x.StageUniqueId == stageId);
+            if (history == null)
+            {
+                history = new CampaignStageHistoryDBServer
+                {
+                    AccountServerId = account.ServerId,
+                    StageUniqueId = stageId,
+                    IsClearedEver = true,
+                    TodayPlayCount = (int)count,
+                    LastPlay = dateTime
+                };
+                context.CampaignStageHistories.Add(history);
+            }
+            else
+            {
+                history.TodayPlayCount += (int)count;
+                history.LastPlay = dateTime;
+            }
+
+            // each swept run counts as a stage clear for the event's missions
+            var missions = new Dictionary<long, List<MissionProgressDB>>();
+            for (var i = 0; i < count; i++)
+                foreach (var (key, list) in await ProgressEventMissions(context, account, eventContentId, stageId))
+                    missions[key] = list;
+
+            await context.SaveChangesAsync();
+            return (history, resolver.ParcelResult, clearParcels, missions);
+        }
+
         private (List<ParcelResult> FirstClear, List<ParcelResult> ThreeStar, List<ParcelResult> Drops) StageRewards(
             long rewardGroupId,
             bool grantFirstClear,
