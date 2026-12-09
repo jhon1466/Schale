@@ -31,6 +31,8 @@ public class HexaMapService
         _logger = logger;
     }
 
+    public static void DropCache() => _hexaMapCache.Clear();
+
     public Task<HexaTileMap> LoadState(long stageUniqueId) => LoadState($"strategymap_{stageUniqueId}");
 
     // The string overload is for event stages: their map name comes off EventContentStageExcel.StrategyMap, and a rerun replays the original event's file, so stage 108013102 plays strategymap_8013102.

@@ -24,10 +24,16 @@ namespace Schale_Server.Services
 
         public Task StartAsync(CancellationToken cancellationToken)
         {
+            RefreshBanners(logger);
+            return Task.CompletedTask;
+        }
+
+        internal static void RefreshBanners(ILogger? logger = null)
+        {
             try
             {
                 if (!Config.Instance.ServerConfiguration.AutoPatchClientBanners)
-                    return Task.CompletedTask;
+                    return;
 
                 var dbPath = GetExcelDbPath();
                 if (!string.IsNullOrWhiteSpace(dbPath) && File.Exists(dbPath))
@@ -36,17 +42,15 @@ namespace Schale_Server.Services
                 }
                 else if (!Config.Instance.ServerConfiguration.IsAndroidClient)
                 {
-                    logger.LogWarning("Client banner auto-patch enabled but client ExcelDB.db was not found ({Path})", dbPath);
+                    logger?.LogWarning("Client banner auto-patch enabled but client ExcelDB.db was not found ({Path})", dbPath);
                 }
 
-                EnsureServerPatchedExcelDb();
+                EnsureServerPatchedExcelDb(logger);
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Failed to patch client recruitment banners");
+                logger?.LogError(ex, "Failed to patch client recruitment banners");
             }
-
-            return Task.CompletedTask;
         }
 
         internal static string ServerPatchedExcelDbPath =>
@@ -55,7 +59,7 @@ namespace Schale_Server.Services
         internal static string ServerPatchedCatalogPath =>
             Path.Combine(ResourceService.ResourceDir, "Patched", "TableCatalog.bytes");
 
-        private void EnsureServerPatchedExcelDb()
+        private static void EnsureServerPatchedExcelDb(ILogger? logger = null)
         {
             var source = Path.Combine(ResourceService.DumpedDir, "ExcelDB.db");
             if (!File.Exists(source))
@@ -66,7 +70,7 @@ namespace Schale_Server.Services
             Directory.CreateDirectory(dir);
 
             var versionMarker = Path.Combine(dir, "version.txt");
-            var versionId = Config.Instance.ServerConfiguration.VersionId ?? string.Empty;
+            var versionId = (Config.Instance.ServerConfiguration.VersionId ?? string.Empty) + ":v2";
             var needsRefresh = !File.Exists(target)
                 || !File.Exists(versionMarker)
                 || File.ReadAllText(versionMarker) != versionId;
@@ -114,8 +118,42 @@ namespace Schale_Server.Services
                     var rowid = reader.GetInt64(0);
                     var bytes = (byte[])reader[1];
                     var rec = (ShopRecruitExcelT)RealignedRowReader.Read(bytes, typeof(ShopRecruitExcelT), slots);
-                    rows.Add(new BannerRow(rowid, rec.Id, rec.GachaBannerPath ?? string.Empty, rec.SalePeriodTo, bytes));
+                    rows.Add(new BannerRow(rowid, rec.Id, rec.GachaBannerPath ?? string.Empty, rec.SalePeriodTo ?? string.Empty, IsProtectedBanner(rec), bytes));
                 }
+            }
+
+            var pristineRows = LoadPristineRows(dbPath, slots, logger);
+
+            // Self-heal: earlier builds hid art-less Pickup/Limited/Fes banners (e.g. 90050758, 90050759) by setting
+            // SalePeriodTo to 2000-01-01 00:00:00. Restore any protected banner whose SalePeriodTo was clobbered.
+            var restored = 0;
+            using (var tx = conn.BeginTransaction())
+            {
+                for (var i = 0; i < rows.Count; i++)
+                {
+                    var row = rows[i];
+                    if (!row.Protected || row.SalePeriodTo != HiddenSaleEnd)
+                        continue;
+                    if (!pristineRows.TryGetValue(row.Id, out var pristine) || string.IsNullOrEmpty(pristine.SalePeriodTo) || pristine.SalePeriodTo == HiddenSaleEnd)
+                        continue;
+
+                    var restoredBytes = RealignedRowReader.WithString(row.Bytes, endSlot, pristine.SalePeriodTo);
+                    if (restoredBytes == null)
+                        continue;
+
+                    using var upd = conn.CreateCommand();
+                    upd.Transaction = tx;
+                    upd.CommandText = $"UPDATE [{SchemaTable}] SET Bytes = @b WHERE rowid = @r";
+                    upd.Parameters.Add("@b", SqliteType.Blob).Value = restoredBytes;
+                    upd.Parameters.Add("@r", SqliteType.Integer).Value = row.RowId;
+                    upd.ExecuteNonQuery();
+
+                    rows[i] = row with { SalePeriodTo = pristine.SalePeriodTo, Bytes = restoredBytes };
+                    restored++;
+                    logger?.LogInformation("Restored recruitment banner {Id} SalePeriodTo -> {End}", row.Id, pristine.SalePeriodTo);
+                }
+                if (restored > 0)
+                    tx.Commit();
             }
 
             var withArt = rows.Where(r => !string.IsNullOrEmpty(r.Art)).ToList();
@@ -126,20 +164,24 @@ namespace Schale_Server.Services
             }
 
             var now = DateTime.Now;
-            // Rows that ship without art. Read from the pristine dump too, because older builds of this service already filled
-            // these rows in the client copy with a sibling's art - which made several different recruitments share one image.
-            var originallyEmpty = rows.Where(r => string.IsNullOrEmpty(r.Art)).Select(r => r.Id).ToHashSet();
-            originallyEmpty.UnionWith(PristineEmptyArtIds(dbPath, slots, logger));
+            // Rows that ship without art (excluding protected real gacha banners, which render dynamically without GachaBannerPath).
+            var originallyEmpty = rows.Where(r => !r.Protected && string.IsNullOrEmpty(r.Art)).Select(r => r.Id).ToHashSet();
+            foreach (var (id, p) in pristineRows)
+            {
+                if (!p.Protected && string.IsNullOrEmpty(p.Art))
+                    originallyEmpty.Add(id);
+            }
 
-            // Only touch banners that can still be displayed (no end date / future / unparseable), so we don't rewrite hundreds of expired historical rows.
+            // Only touch non-protected banners that can still be displayed (no end date / future / unparseable).
             var targets = rows
-                .Where(r => originallyEmpty.Contains(r.Id))
+                .Where(r => !r.Protected && originallyEmpty.Contains(r.Id))
                 .Where(r => !IsExpired(r.SalePeriodTo, now))
                 .ToList();
 
             if (targets.Count == 0)
             {
-                logger?.LogInformation("Client recruitment banners: no displayable empty-art rows to patch");
+                if (restored == 0)
+                    logger?.LogInformation("Client recruitment banners: no displayable empty-art rows to patch");
                 return;
             }
 
@@ -179,11 +221,29 @@ namespace Schale_Server.Services
 
         private const string HiddenSaleEnd = "2000-01-01 00:00:00";
 
-        private static IEnumerable<long> PristineEmptyArtIds(string dbPath, int[] slots, ILogger? logger)
+        private static bool IsProtectedBanner(ShopRecruitExcelT rec)
         {
+            if (rec.InfoCharacterId is { Count: > 0 })
+                return true;
+
+            return rec.CategoryType is
+                ShopCategoryType.NormalGacha or
+                ShopCategoryType.PickupGacha or
+                ShopCategoryType.LimitedGacha or
+                ShopCategoryType.FesGacha or
+                ShopCategoryType.SelectPickupGacha or
+                ShopCategoryType.SelectPickupLimitedGacha or
+                ShopCategoryType.SelectPickupFesGacha or
+                ShopCategoryType.TicketGacha or
+                ShopCategoryType.GlobalSpecialGacha;
+        }
+
+        private static Dictionary<long, (string Art, string SalePeriodTo, bool Protected)> LoadPristineRows(string dbPath, int[] slots, ILogger? logger)
+        {
+            var result = new Dictionary<long, (string Art, string SalePeriodTo, bool Protected)>();
             var pristine = Path.Combine(ResourceService.DumpedDir, "ExcelDB.db");
             if (!File.Exists(pristine) || string.Equals(Path.GetFullPath(pristine), Path.GetFullPath(dbPath), StringComparison.OrdinalIgnoreCase))
-                return [];
+                return result;
             try
             {
                 using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = pristine, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
@@ -192,18 +252,17 @@ namespace Schale_Server.Services
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = $"SELECT Bytes FROM [{SchemaTable}]";
                 using var reader = cmd.ExecuteReader();
-                var ids = new List<long>();
                 while (reader.Read())
                 {
                     var rec = (ShopRecruitExcelT)RealignedRowReader.Read((byte[])reader[0], typeof(ShopRecruitExcelT), slots);
-                    if (string.IsNullOrEmpty(rec.GachaBannerPath)) ids.Add(rec.Id);
+                    result[rec.Id] = (rec.GachaBannerPath ?? string.Empty, rec.SalePeriodTo ?? string.Empty, IsProtectedBanner(rec));
                 }
-                return ids;
+                return result;
             }
             catch (Exception ex)
             {
-                logger?.LogWarning(ex, "Could not read the pristine ExcelDB to find art-less banners");
-                return [];
+                logger?.LogWarning(ex, "Could not read the pristine ExcelDB to inspect recruitment banners");
+                return result;
             }
         }
 
@@ -278,6 +337,6 @@ namespace Schale_Server.Services
             return SteamGameLocator.FindGameFile(relative) ?? string.Empty;
         }
 
-        private readonly record struct BannerRow(long RowId, long Id, string Art, string SalePeriodTo, byte[] Bytes);
+        private readonly record struct BannerRow(long RowId, long Id, string Art, string SalePeriodTo, bool Protected, byte[] Bytes);
     }
 }

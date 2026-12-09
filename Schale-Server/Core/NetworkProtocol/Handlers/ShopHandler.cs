@@ -58,7 +58,7 @@ public class ShopHandler : ProtocolHandlerBase
             .ToList();
 
         var ownedItems = db.Items.Where(x => x.AccountServerId == account.ServerId && x.StackCount > 0).Select(x => x.UniqueId).ToHashSet();
-        response.ShopRecruits = GetActiveRecruitBanners(_excelService, DateTime.UtcNow, ownedItems);
+        response.ShopRecruits = GetActiveRecruitBanners(_excelService, account.GameSettings.ServerDateTime(), ownedItems);
 
         return response;
     }

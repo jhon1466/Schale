@@ -7,17 +7,18 @@ namespace Schale_Server.Services;
 
 public class SharedDataCacheService
 {
-    private readonly List<PickupDuplicateBonusExcelT> _charaPickUp;
-    private readonly List<CharacterExcelT> _charaList;
-    private readonly List<CharacterExcelT> _charaListR;
-    private readonly List<CharacterExcelT> _charaListSR;
-    private readonly List<CharacterExcelT> _charaListSSR;
-    private readonly List<CharacterExcelT> _charaListRNormal;
-    private readonly List<CharacterExcelT> _charaListSRNormal;
-    private readonly List<CharacterExcelT> _charaListSSRNormal;
-    private readonly List<CharacterExcelT> _charaListUnique;
-    private readonly List<CharacterExcelT> _charaListEvent;
-    private readonly List<CharacterExcelT> _charaListFest;
+    private readonly ExcelTableService _excelTableService;
+    private List<PickupDuplicateBonusExcelT> _charaPickUp = [];
+    private List<CharacterExcelT> _charaList = [];
+    private List<CharacterExcelT> _charaListR = [];
+    private List<CharacterExcelT> _charaListSR = [];
+    private List<CharacterExcelT> _charaListSSR = [];
+    private List<CharacterExcelT> _charaListRNormal = [];
+    private List<CharacterExcelT> _charaListSRNormal = [];
+    private List<CharacterExcelT> _charaListSSRNormal = [];
+    private List<CharacterExcelT> _charaListUnique = [];
+    private List<CharacterExcelT> _charaListEvent = [];
+    private List<CharacterExcelT> _charaListFest = [];
 
     public IReadOnlyList<CharacterExcelT> CharaList => _charaList;
     public IReadOnlyList<CharacterExcelT> CharaListR => _charaListR;
@@ -32,29 +33,42 @@ public class SharedDataCacheService
 
     public SharedDataCacheService(ExcelTableService excelTableService)
     {
-        _charaList = excelTableService.GetTable<CharacterExcelT>()
+        _excelTableService = excelTableService;
+        Reload();
+        _excelTableService.TablesReloaded += Reload;
+    }
+
+    public void Reload()
+    {
+        var charaList = _excelTableService.GetTable<CharacterExcelT>()
             .GetReleaseCharacters()
             .ToList();
 
-        _charaPickUp = excelTableService.GetTable<PickupDuplicateBonusExcelT>();
+        var charaPickUp = _excelTableService.GetTable<PickupDuplicateBonusExcelT>();
 
-        _charaListR = _charaList.Where(x => x.Rarity == Rarity.R).ToList();
-        _charaListSR = _charaList.Where(x => x.Rarity == Rarity.SR).ToList();
-        _charaListSSR = _charaList.Where(x => x.Rarity == Rarity.SSR).ToList();
+        var charaListR = charaList.Where(x => x.Rarity == Rarity.R).ToList();
+        var charaListSR = charaList.Where(x => x.Rarity == Rarity.SR).ToList();
+        var charaListSSR = charaList.Where(x => x.Rarity == Rarity.SSR).ToList();
 
-        _charaListRNormal = _charaListR.Where(x => GetStudentType(x) == StudentType.Permanent).ToList();
-        _charaListSRNormal = _charaListSR.Where(x => GetStudentType(x) == StudentType.Permanent).ToList();
-        _charaListSSRNormal = _charaListSSR.Where(x => GetStudentType(x) == StudentType.Permanent).ToList();
+        _charaList = charaList;
+        _charaPickUp = charaPickUp;
+        _charaListR = charaListR;
+        _charaListSR = charaListSR;
+        _charaListSSR = charaListSSR;
 
-        _charaListUnique = _charaListSSR.Where(x => GetStudentType(x) == StudentType.Unique).ToList();
-        _charaListEvent = _charaListR.Where(x => GetStudentType(x) == StudentType.Event).ToList();
-        _charaListFest = GetFestCharacter(_charaPickUp, _charaListSSR);
+        _charaListRNormal = charaListR.Where(x => GetStudentType(x) == StudentType.Permanent).ToList();
+        _charaListSRNormal = charaListSR.Where(x => GetStudentType(x) == StudentType.Permanent).ToList();
+        _charaListSSRNormal = charaListSSR.Where(x => GetStudentType(x) == StudentType.Permanent).ToList();
 
-        CharacterGM.characterExcel = excelTableService.GetTable<CharacterExcelT>();
-        CharacterGM.characterLevelExcel = excelTableService.GetTable<CharacterLevelExcelT>();
-        CharacterGM.weaponExcel = excelTableService.GetTable<CharacterWeaponExcelT>();
-        CharacterGM.equipmentExcel = excelTableService.GetTable<EquipmentExcelT>();
-        CharacterGM.uniqueGearExcel = excelTableService.GetTable<CharacterGearExcelT>();
+        _charaListUnique = charaListSSR.Where(x => GetStudentType(x) == StudentType.Unique).ToList();
+        _charaListEvent = charaListR.Where(x => GetStudentType(x) == StudentType.Event).ToList();
+        _charaListFest = GetFestCharacter(charaPickUp, charaListSSR);
+
+        CharacterGM.characterExcel = _excelTableService.GetTable<CharacterExcelT>();
+        CharacterGM.characterLevelExcel = _excelTableService.GetTable<CharacterLevelExcelT>();
+        CharacterGM.weaponExcel = _excelTableService.GetTable<CharacterWeaponExcelT>();
+        CharacterGM.equipmentExcel = _excelTableService.GetTable<EquipmentExcelT>();
+        CharacterGM.uniqueGearExcel = _excelTableService.GetTable<CharacterGearExcelT>();
     }
 
     public static List<CharacterExcelT> GetFestCharacter(
@@ -63,7 +77,9 @@ public class SharedDataCacheService
     {
         return pickupDupBonus
             .Where(x => x.ShopCategoryType == ShopCategoryType.FesGacha)
-            .Select(x => characterExcel.First(c => c.Id == x.PickupCharacterId))
+            .Select(x => characterExcel.FirstOrDefault(c => c.Id == x.PickupCharacterId))
+            .Where(c => c != null)
+            .Select(c => c!)
             .DistinctBy(x => x.Id).ToList();
     }
 

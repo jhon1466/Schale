@@ -44,6 +44,7 @@
     <!-- >= 6.3.0 for GHSA-qrmm-w75w-3wpx (swagger-ui SSRF); 6.x keeps AddSwaggerGen source-compatible. -->
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.9.0" />
     <PackageReference Include="Serilog.AspNetCore" Version="6.1.0" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.11" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
   </ItemGroup>
 

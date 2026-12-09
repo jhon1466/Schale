@@ -60,6 +60,8 @@ namespace BlueArchiveAPI.Configuration.ConfigType
         public bool AutoCheckVersion { get; set; } = true;
         public bool AutoUpdateVersion { get; set; } = true;
         public bool AutoUpdateResources { get; set; } = true;
+        // How often (in minutes) the running server polls Nexon's patch API for new characters, gacha banners, and Excel tables. 0 disables periodic polling.
+        public int AutoUpdateCheckIntervalMinutes { get; set; } = 30;
         public string? OverrideVersionId { get; set; }
         public string? OverrideCdnBaseUrl { get; set; }
         // Shared secret for the /api/admin surface, sent by the client as an X-Admin-Key header and overridable per-machine with SCHALE_ADMIN_API_KEY.

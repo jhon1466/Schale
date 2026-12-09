@@ -113,6 +113,9 @@ namespace Schale.CLI
                 builder.Services.AddHexaMapService();
                 builder.Services.AddSharedDataCache();
 
+                // Always keep Resources/Patched/ExcelDB.db (for Android) and local Steam ExcelDB.db banners up to date.
+                builder.Services.AddHostedService<ClientExcelBannerPatchService>();
+
                 // These rewrite files of a local Steam install. An Android client is patched offline instead (see ANDROID.md).
                 if (Config.Instance.ServerConfiguration.IsAndroidClient)
                 {
@@ -125,12 +128,13 @@ namespace Schale.CLI
                     builder.Services.AddHostedService<ClientGrap64ManagementService>();
                     builder.Services.AddHostedService<ClientInfaceConfigPatchService>();
                     builder.Services.AddHostedService<ClientNativeIasPatchService>();
-                    builder.Services.AddHostedService<ClientExcelBannerPatchService>();
                     builder.Services.AddHostedService<ClientExcelCharacterSyncService>();
                     builder.Services.AddHostedService<ClientCatalogPatchService>();
                     builder.Services.AddHostedService<ClientRegionLabelPatchService>();
                     builder.Services.AddHostedService<ClientStoreUrlPatchService>();
                 }
+                builder.Services.AddSingleton<ResourceAutoUpdateService>();
+                builder.Services.AddHostedService(sp => sp.GetRequiredService<ResourceAutoUpdateService>());
                 builder.Services.AddHostedService<WorldRaidSyncService>();
                 builder.Services.AddGameClient();
                 builder.Services.AddManagers();

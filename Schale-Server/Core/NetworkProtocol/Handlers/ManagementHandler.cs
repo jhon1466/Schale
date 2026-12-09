@@ -41,7 +41,8 @@ public class ManagementHandler : ProtocolHandlerBase
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
         var server = Config.Instance.ServerConfiguration;
-        var bannerUrl = $"{Config.ClientBaseUrl()}/banner/";
+        // Versioned prefix so clients drop any previously cached fallback banner images in LocalLow/Banner.
+        var bannerUrl = $"{Config.ClientBaseUrl()}/banner/v4/";
         var banners = new List<BannerDB>();
         long nextOrder = 1;
 
@@ -120,7 +121,10 @@ public class ManagementHandler : ProtocolHandlerBase
             });
         }
 
-        // 2. Active Pick-Up / Limited / Fes Gacha banners (click jumps directly to the recruitment banner).
+        // 2. Active Pick-Up / Limited / Fes Gacha banners.
+        // - BannerDisplayType.Lobby: shown in the Lobby banner strip (time-limited banners only, skipping 2099 permanent Archive/Select banners).
+        // - BannerDisplayType.Gacha: shown in "View All Recruitments" for banners with empty GachaBannerPath (all modern Pickup/Limited/Fes banners).
+        //   The client matches them by LinkedLobbyBannerId == ShopRecruitExcel.LinkedRobbyBannerId (falling back to recruit.Id when 0).
         var activePickups = _excelService.GetTable<ShopRecruitExcelT>()
             .Where(r => !r.IsLegacy && (
                 r.CategoryType == ShopCategoryType.PickupGacha ||
@@ -132,6 +136,7 @@ public class ManagementHandler : ProtocolHandlerBase
             .OrderBy(r => r.DisplayOrder)
             .ThenBy(r => r.Id);
 
+        long nextGachaOrder = 1;
         foreach (var recruit in activePickups)
         {
             var start = TryParseEventDate(recruit.SalePeriodFrom);
@@ -139,17 +144,38 @@ public class ManagementHandler : ProtocolHandlerBase
             if (start is null || end is null || now < start.Value || now >= end.Value)
                 continue;
 
-            banners.Add(new BannerDB
+            var linkedId = recruit.LinkedRobbyBannerId > 0 ? (int)recruit.LinkedRobbyBannerId : (int)recruit.Id;
+            var fileName = $"Gacha_Banner_{recruit.Id}.png";
+
+            if (end.Value.Year < 2090)
             {
-                BannerOrder = nextOrder++,
-                StartDate = start.Value,
-                EndDate = end.Value,
-                Url = bannerUrl,
-                FileName = $"Gacha_Banner_{recruit.Id}.png",
-                LinkedLobbyBannerId = (int)recruit.Id,
-                BannerType = EventContentType.Gacha,
-                BannerDisplayType = BannerDisplayType.Lobby
-            });
+                banners.Add(new BannerDB
+                {
+                    BannerOrder = nextOrder++,
+                    StartDate = start.Value,
+                    EndDate = end.Value,
+                    Url = bannerUrl,
+                    FileName = fileName,
+                    LinkedLobbyBannerId = linkedId,
+                    BannerType = EventContentType.Gacha,
+                    BannerDisplayType = BannerDisplayType.Lobby
+                });
+            }
+
+            if (string.IsNullOrEmpty(recruit.GachaBannerPath))
+            {
+                banners.Add(new BannerDB
+                {
+                    BannerOrder = nextGachaOrder++,
+                    StartDate = start.Value,
+                    EndDate = end.Value,
+                    Url = bannerUrl,
+                    FileName = $"Gacha_Recruit_{recruit.Id}.png",
+                    LinkedLobbyBannerId = linkedId,
+                    BannerType = EventContentType.Gacha,
+                    BannerDisplayType = BannerDisplayType.Gacha
+                });
+            }
         }
 
         // 3. Active Grand Assault (EliminateRaid) banner.

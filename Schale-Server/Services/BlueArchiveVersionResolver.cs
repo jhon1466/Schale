@@ -219,7 +219,7 @@ namespace BlueArchiveAPI.Services
             if (!forceRefresh && cache != null &&
                 !string.IsNullOrEmpty(cache.VersionId) &&
                 !string.IsNullOrEmpty(cache.CdnBaseUrl) &&
-                (offlineMode || (DateTime.UtcNow - cache.LastUpdatedUtc).TotalHours < 12))
+                (offlineMode || (DateTime.UtcNow - cache.LastUpdatedUtc).TotalMinutes < 30))
             {
                 _logger.LogInformation("Using cached VersionId: {VersionId} (Last updated: {LastUpdated})", cache.VersionId, cache.LastUpdatedUtc);
                 return (cache.VersionId, cache.CdnBaseUrl);

@@ -14,16 +14,22 @@ namespace BlueArchiveAPI.Services
         private readonly ExcelTableService excelTableService;
         private readonly ParcelHandler parcelHandler;
 
-        private readonly List<CharacterGearExcelT> characterGearExcels;
-        private readonly List<RecipeIngredientExcelT> recipeIngredientExcels;
+        private List<CharacterGearExcelT> characterGearExcels = [];
+        private List<RecipeIngredientExcelT> recipeIngredientExcels = [];
 
         public GearManager(ExcelTableService _excelTableService, ParcelHandler _parcelHandler)
         {
             excelTableService = _excelTableService;
             parcelHandler = _parcelHandler;
 
-            characterGearExcels = _excelTableService.GetTable<CharacterGearExcelT>();
-            recipeIngredientExcels = _excelTableService.GetTable<RecipeIngredientExcelT>();
+            Reload();
+            excelTableService.TablesReloaded += Reload;
+        }
+
+        private void Reload()
+        {
+            characterGearExcels = excelTableService.GetTable<CharacterGearExcelT>();
+            recipeIngredientExcels = excelTableService.GetTable<RecipeIngredientExcelT>();
         }
 
         public async Task<(GearDBServer, CharacterDBServer)> GearUnlock(

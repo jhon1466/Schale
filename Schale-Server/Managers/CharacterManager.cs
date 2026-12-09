@@ -20,20 +20,20 @@ namespace Schale_Server.Managers
         private readonly ConsumeHandler consumeHandler;
         private readonly IMapper mapper;
 
-        private readonly List<CharacterExcelT> characterExcels;
-        private readonly List<CharacterSkillListExcelT> characterSkillListExcels;
-        private readonly List<CharacterWeaponExcelT> characterWeaponExcels;
-        private readonly List<CharacterWeaponExpBonusExcelT> characterWeaponExpBonusExcels;
-        private readonly List<CharacterTranscendenceExcelT> characterTranscendenceExcels;
-        private readonly List<CharacterPotentialExcelT> potentialExcels;
-        private readonly List<CharacterPotentialStatExcelT> potentialStatExcels;
-        private readonly List<EquipmentExcelT> equipmentExcels;
-        private readonly List<EquipmentStatExcelT> equipmentStatExcels;
-        private readonly List<SkillExcelT> skillExcels;
-        private readonly List<RecipeIngredientExcelT> recipeIngredientExcels;
+        private List<CharacterExcelT> characterExcels = [];
+        private List<CharacterSkillListExcelT> characterSkillListExcels = [];
+        private List<CharacterWeaponExcelT> characterWeaponExcels = [];
+        private List<CharacterWeaponExpBonusExcelT> characterWeaponExpBonusExcels = [];
+        private List<CharacterTranscendenceExcelT> characterTranscendenceExcels = [];
+        private List<CharacterPotentialExcelT> potentialExcels = [];
+        private List<CharacterPotentialStatExcelT> potentialStatExcels = [];
+        private List<EquipmentExcelT> equipmentExcels = [];
+        private List<EquipmentStatExcelT> equipmentStatExcels = [];
+        private List<SkillExcelT> skillExcels = [];
+        private List<RecipeIngredientExcelT> recipeIngredientExcels = [];
 
-        private readonly List<ExpLevelData> characterExpLevelDatas;
-        private readonly List<ExpLevelData> weaponExpLevelDatas;
+        private List<ExpLevelData> characterExpLevelDatas = [];
+        private List<ExpLevelData> weaponExpLevelDatas = [];
 
         public CharacterManager(
             ExcelTableService _excelTableService, ParcelHandler _parcelHandler, ConsumeHandler _consumeHandler, IMapper _mapper)
@@ -43,6 +43,12 @@ namespace Schale_Server.Managers
             consumeHandler = _consumeHandler;
             mapper = _mapper;
 
+            Reload();
+            excelTableService.TablesReloaded += Reload;
+        }
+
+        private void Reload()
+        {
             characterExcels = excelTableService.GetTable<CharacterExcelT>();
             characterSkillListExcels = excelTableService.GetTable<CharacterSkillListExcelT>();
             characterWeaponExcels = excelTableService.GetTable<CharacterWeaponExcelT>();

@@ -19,15 +19,15 @@ public class ShopManager
     private readonly ParcelHandler _parcelHandler;
     private readonly IMapper _mapper;
 
-    private readonly List<ItemExcelT> _itemExcels;
-    private readonly List<GoodsExcelT> _goodsExcels;
-    private readonly List<PickupDuplicateBonusExcelT> _pickupDuplicateBonusExcels;
-    private readonly List<ShopRecruitExcelT> _shopRecruitmentExcels;
-    private readonly List<CharacterExcelT> _characterExcels;
-    private readonly Dictionary<long, CharacterExcelT> _charactersById;
-    private readonly Dictionary<long, GachaGroupExcelT> _gachaGroupsById;
-    private readonly Dictionary<long, List<GachaElementExcelT>> _gachaElementsByGroup;
-    private readonly Dictionary<long, List<GachaElementRecursiveExcelT>> _gachaRecursiveByGroup;
+    private List<ItemExcelT> _itemExcels = [];
+    private List<GoodsExcelT> _goodsExcels = [];
+    private List<PickupDuplicateBonusExcelT> _pickupDuplicateBonusExcels = [];
+    private List<ShopRecruitExcelT> _shopRecruitmentExcels = [];
+    private List<CharacterExcelT> _characterExcels = [];
+    private Dictionary<long, CharacterExcelT> _charactersById = [];
+    private Dictionary<long, GachaGroupExcelT> _gachaGroupsById = [];
+    private Dictionary<long, List<GachaElementExcelT>> _gachaElementsByGroup = [];
+    private Dictionary<long, List<GachaElementRecursiveExcelT>> _gachaRecursiveByGroup = [];
     private readonly Dictionary<long, (List<CharacterExcelT> Ssr, List<CharacterExcelT> Sr, List<CharacterExcelT> R)> _gachaGroupPoolCache = [];
 
     public ShopManager(
@@ -41,13 +41,20 @@ public class ShopManager
         _parcelHandler = parcelHandler;
         _mapper = mapper;
 
+        Reload();
+        _excelTableService.TablesReloaded += Reload;
+    }
+
+    public void Reload()
+    {
         _itemExcels = _excelTableService.GetTable<ItemExcelT>();
         _goodsExcels = _excelTableService.GetTable<GoodsExcelT>();
         _pickupDuplicateBonusExcels = _excelTableService.GetTable<PickupDuplicateBonusExcelT>();
         _shopRecruitmentExcels = _excelTableService.GetTable<ShopRecruitExcelT>();
-        _characterExcels = _excelTableService.GetTable<CharacterExcelT>()
+        var characterExcels = _excelTableService.GetTable<CharacterExcelT>()
             .GetReleaseCharacters().ToList();
-        _charactersById = _characterExcels
+        _characterExcels = characterExcels;
+        _charactersById = characterExcels
             .GroupBy(x => x.Id)
             .ToDictionary(g => g.Key, g => g.First());
         _gachaGroupsById = _excelTableService.GetTable<GachaGroupExcelT>()
@@ -59,6 +66,11 @@ public class ShopManager
         _gachaRecursiveByGroup = _excelTableService.GetTable<GachaElementRecursiveExcelT>()
             .GroupBy(x => x.GachaGroupID)
             .ToDictionary(g => g.Key, g => g.ToList());
+
+        lock (_gachaGroupPoolCache)
+        {
+            _gachaGroupPoolCache.Clear();
+        }
     }
 
     private long ResolveGoodsGachaAmount(long goodsId, long fallbackAmount)

@@ -10,14 +10,20 @@ public class RaidManager
 {
     private readonly ExcelTableService excelTableService;
 
-    private readonly List<RaidSeasonManageExcelT> raidSeasonExcels;
-    private readonly List<RaidStageExcelT> raidStageExcels;
-    private readonly List<CharacterStatExcelT> characterStatExcels;
+    private List<RaidSeasonManageExcelT> raidSeasonExcels = [];
+    private List<RaidStageExcelT> raidStageExcels = [];
+    private List<CharacterStatExcelT> characterStatExcels = [];
 
     public RaidManager(ExcelTableService _excelTableService)
     {
         excelTableService = _excelTableService;
 
+        Reload();
+        excelTableService.TablesReloaded += Reload;
+    }
+
+    private void Reload()
+    {
         raidSeasonExcels = excelTableService.GetTable<RaidSeasonManageExcelT>();
         raidStageExcels = excelTableService.GetTable<RaidStageExcelT>();
         characterStatExcels = excelTableService.GetTable<CharacterStatExcelT>();

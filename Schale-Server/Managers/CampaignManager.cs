@@ -20,10 +20,10 @@ namespace Schale_Server.Managers
         private readonly ParcelHandler _parcelHandler;
         private readonly IMapper _mapper;
 
-        private readonly List<CampaignStageExcelT> _campaignStageExcels;
-        private readonly List<CampaignStageRewardExcelT> _campaignStageRewardExcels;
-        private readonly List<CampaignChapterExcelT> _campaignChapterExcels;
-        private readonly List<CampaignChapterRewardExcelT> _campaignChapterRewardExcels;
+        private List<CampaignStageExcelT> _campaignStageExcels = [];
+        private List<CampaignStageRewardExcelT> _campaignStageRewardExcels = [];
+        private List<CampaignChapterExcelT> _campaignChapterExcels = [];
+        private List<CampaignChapterRewardExcelT> _campaignChapterRewardExcels = [];
 
         public CampaignManager(
             ExcelTableService excelService, 
@@ -34,6 +34,12 @@ namespace Schale_Server.Managers
             _parcelHandler = parcelHandler;
             _mapper = mapper;
 
+            Reload();
+            _excelService.TablesReloaded += Reload;
+        }
+
+        private void Reload()
+        {
             _campaignStageExcels = _excelService.GetTable<CampaignStageExcelT>();
             _campaignStageRewardExcels = _excelService.GetTable<CampaignStageRewardExcelT>();
             _campaignChapterExcels = _excelService.GetTable<CampaignChapterExcelT>();

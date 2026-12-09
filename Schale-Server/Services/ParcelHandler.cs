@@ -18,15 +18,15 @@ public class ParcelHandler
     private readonly ExcelTableService _excelService;
     private readonly IMapper _mapper;
 
-    private readonly List<ExpLevelData> _characterExpData;
-    private readonly List<ExpLevelData> _favorExpData;
-    private readonly List<ExpLevelData> _academyLocationExpData;
+    private List<ExpLevelData> _characterExpData = [];
+    private List<ExpLevelData> _favorExpData = [];
+    private List<ExpLevelData> _academyLocationExpData = [];
 
-    private readonly List<CharacterExcelT> _characterExcels;
-    private readonly List<AccountLevelExcelT> _accountLevelExcels;
-    private readonly List<GachaElementExcelT> _gachaElementExcels;
-    private readonly List<CostumeExcelT> _costumeExcels;
-    private readonly List<CurrencyExcelT> _currencyExcels;
+    private List<CharacterExcelT> _characterExcels = [];
+    private List<AccountLevelExcelT> _accountLevelExcels = [];
+    private List<GachaElementExcelT> _gachaElementExcels = [];
+    private List<CostumeExcelT> _costumeExcels = [];
+    private List<CurrencyExcelT> _currencyExcels = [];
 
     private readonly MissionService _missionService;
 
@@ -36,6 +36,12 @@ public class ParcelHandler
         _excelService = excelService;
         _mapper = mapper;
 
+        Reload();
+        _excelService.TablesReloaded += Reload;
+    }
+
+    private void Reload()
+    {
         var characterLevelExcel = _excelService.GetTable<CharacterLevelExcelT>();
         var favorLevelExcel = _excelService.GetTable<FavorLevelExcelT>();
         var academyLocationLevelExcel = _excelService.GetTable<AcademyLocationRankExcelT>();

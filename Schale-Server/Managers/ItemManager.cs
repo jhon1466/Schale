@@ -13,17 +13,23 @@ namespace Schale_Server.Managers
         private readonly ExcelTableService excelTableService;
         private readonly ParcelHandler parcelHandler;
 
-        private readonly List<ParcelAutoSynthExcelT> parcelAutoSynthExcels;
-        private readonly List<ItemExcelT> itemExcels;
-        private readonly List<RecipeExcelT> recipeExcels;
-        private readonly List<RecipeSelectionGroupExcelT> recipeSelectionGroupExcels;
-        private readonly List<GachaElementExcelT> gachaElementExcels;
+        private List<ParcelAutoSynthExcelT> parcelAutoSynthExcels = [];
+        private List<ItemExcelT> itemExcels = [];
+        private List<RecipeExcelT> recipeExcels = [];
+        private List<RecipeSelectionGroupExcelT> recipeSelectionGroupExcels = [];
+        private List<GachaElementExcelT> gachaElementExcels = [];
 
         public ItemManager(ExcelTableService _excelTableService, ParcelHandler _parcelHandler)
         {
             excelTableService = _excelTableService;
             parcelHandler = _parcelHandler;
 
+            Reload();
+            excelTableService.TablesReloaded += Reload;
+        }
+
+        private void Reload()
+        {
             parcelAutoSynthExcels = excelTableService.GetTable<ParcelAutoSynthExcelT>();
             itemExcels = excelTableService.GetTable<ItemExcelT>();
             recipeExcels = excelTableService.GetTable<RecipeExcelT>();

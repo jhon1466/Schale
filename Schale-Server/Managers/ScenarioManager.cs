@@ -15,13 +15,19 @@ namespace Schale_Server.Managers
         private readonly ExcelTableService excelTableService;
         private readonly ParcelHandler parcelHandler;
 
-        private readonly List<ScenarioModeRewardExcelT> scenarioModeRewardExcels;
+        private List<ScenarioModeRewardExcelT> scenarioModeRewardExcels = [];
 
         public ScenarioManager(ExcelTableService _excelTableService, ParcelHandler _parcelHandler)
         {
             excelTableService = _excelTableService;
             parcelHandler = _parcelHandler;
 
+            Reload();
+            excelTableService.TablesReloaded += Reload;
+        }
+
+        private void Reload()
+        {
             scenarioModeRewardExcels = excelTableService.GetTable<ScenarioModeRewardExcelT>();
         }
 

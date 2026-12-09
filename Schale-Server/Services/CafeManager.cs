@@ -19,12 +19,12 @@ public class CafeManager
     private readonly ParcelHandler _parcelHandler;
     private readonly IMapper _mapper;
 
-    private readonly List<ItemExcelT> _itemExcels;
-    private readonly List<CharacterExcelT> _characterExcel;
-    private readonly List<FurnitureExcelT> _furnitureExcel;
-    private readonly List<FurnitureTemplateElementExcelT> _furnitureTemplateElementExcel;
-    private readonly List<CafeProductionExcelT> _cafeProductionExcel;
-    private readonly List<DefaultFurnitureExcelT> _defaultFurnitureExcel;
+    private List<ItemExcelT> _itemExcels = [];
+    private List<CharacterExcelT> _characterExcel = [];
+    private List<FurnitureExcelT> _furnitureExcel = [];
+    private List<FurnitureTemplateElementExcelT> _furnitureTemplateElementExcel = [];
+    private List<CafeProductionExcelT> _cafeProductionExcel = [];
+    private List<DefaultFurnitureExcelT> _defaultFurnitureExcel = [];
 
     private readonly List<FurnitureSubCategory> _nonInteriorSubCategories =
     [
@@ -40,13 +40,19 @@ public class CafeManager
         _parcelHandler = parcelHandler;
         _mapper = mapper;
 
-        _itemExcels = excelTableService.GetTable<ItemExcelT>();
-        _characterExcel = excelTableService.GetTable<CharacterExcelT>()
+        Reload();
+        _excelTableService.TablesReloaded += Reload;
+    }
+
+    private void Reload()
+    {
+        _itemExcels = _excelTableService.GetTable<ItemExcelT>();
+        _characterExcel = _excelTableService.GetTable<CharacterExcelT>()
             .GetReleaseCharacters().ToList();
-        _furnitureExcel = excelTableService.GetTable<FurnitureExcelT>();
-        _furnitureTemplateElementExcel = excelTableService.GetTable<FurnitureTemplateElementExcelT>();
-        _cafeProductionExcel = excelTableService.GetTable<CafeProductionExcelT>();
-        _defaultFurnitureExcel = excelTableService.GetTable<DefaultFurnitureExcelT>();
+        _furnitureExcel = _excelTableService.GetTable<FurnitureExcelT>();
+        _furnitureTemplateElementExcel = _excelTableService.GetTable<FurnitureTemplateElementExcelT>();
+        _cafeProductionExcel = _excelTableService.GetTable<CafeProductionExcelT>();
+        _defaultFurnitureExcel = _excelTableService.GetTable<DefaultFurnitureExcelT>();
     }
 
     public async Task UpdateCafeData(SchaleDataContext context, AccountDBServer account, CafeDBServer cafeDb)

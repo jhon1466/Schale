@@ -17,12 +17,12 @@ namespace Schale_Server.Managers
         private readonly ParcelHandler parcelHandler;
         private readonly ConsumeHandler consumeHandler;
 
-        private readonly List<EquipmentExcelT> equipmentExcels;
-        private readonly List<EquipmentLevelExcelT> equipmentLevelExcel;
-        private readonly List<CharacterGearExcelT> characterGearExcels;
-        private readonly List<RecipeIngredientExcelT> recipeIngredientExcels;
+        private List<EquipmentExcelT> equipmentExcels = [];
+        private List<EquipmentLevelExcelT> equipmentLevelExcel = [];
+        private List<CharacterGearExcelT> characterGearExcels = [];
+        private List<RecipeIngredientExcelT> recipeIngredientExcels = [];
 
-        private readonly List<ExpLevelData> equipmentExpLevelDatas;
+        private List<ExpLevelData> equipmentExpLevelDatas = [];
 
         public EquipmentManager(ExcelTableService _excelTableService, ParcelHandler _parcelHandler, ConsumeHandler _consumeHandler)
         {
@@ -30,6 +30,12 @@ namespace Schale_Server.Managers
             parcelHandler = _parcelHandler;
             consumeHandler = _consumeHandler;
 
+            Reload();
+            excelTableService.TablesReloaded += Reload;
+        }
+
+        private void Reload()
+        {
             equipmentExcels = excelTableService.GetTable<EquipmentExcelT>();
             characterGearExcels = excelTableService.GetTable<CharacterGearExcelT>();
             recipeIngredientExcels = excelTableService.GetTable<RecipeIngredientExcelT>();
