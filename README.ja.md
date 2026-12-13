@@ -18,6 +18,7 @@
 
 <a href="https://github.com/jhon1466/Schale/releases/latest"><img src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E3%83%AA%E3%83%AA%E3%83%BC%E3%82%B9%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-128afa?style=for-the-badge&logo=github&logoColor=white" alt="最新リリースをダウンロード" /></a>
 <a href="https://discord.gg/sfPVdxpv98"><img src="https://img.shields.io/badge/Discord%20%E3%81%AB%E5%8F%82%E5%8A%A0-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
+<a href="https://ko-fi.com/jhon1466"><img src="https://img.shields.io/badge/Ko--fi%20%E3%81%A7%E6%94%AF%E6%8F%B4-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi で支援" /></a>
 
 [Español](README.md) · [English](README.en.md) · [中文](README.zh.md) · **日本語**
 

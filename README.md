@@ -18,6 +18,7 @@
 
 <a href="https://github.com/jhon1466/Schale/releases/latest"><img src="https://img.shields.io/badge/Descargar%20Última%20Release-128afa?style=for-the-badge&logo=github&logoColor=white" alt="Descargar Última Release" /></a>
 <a href="https://discord.gg/sfPVdxpv98"><img src="https://img.shields.io/badge/%C3%9Anete%20a%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
+<a href="https://ko-fi.com/jhon1466"><img src="https://img.shields.io/badge/Ap%C3%B3yame%20en%20Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Apóyame en Ko-fi" /></a>
 
 **Español** · [English](README.en.md) · [中文](README.zh.md) · [日本語](README.ja.md)
 
