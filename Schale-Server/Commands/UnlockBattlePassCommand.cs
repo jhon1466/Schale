@@ -25,8 +25,9 @@ namespace Schale.Commands
                     context, account.ServerId, season, setMaxLevel: false, now);
             }
 
+            await DailyRecordAttendanceService.UnlockAllSpecialPassesAsync(context, account);
             await context.SaveChangesAsync();
-            await connection.SendChatMessage("Unlocked Battle Pass Paid Track (Grind Mode)!");
+            await connection.SendChatMessage("Unlocked Battle Pass Paid Track & Work Support Special Pass!");
         }
     }
 }

@@ -29,6 +29,7 @@ namespace Schale.Managers
             services.AddSingleton<MissionService>();
             services.AddSingleton<MissionStateEvaluator>();
             services.AddSingleton<AttendanceService>();
+            services.AddSingleton<DailyRecordAttendanceService>();
             services.AddSingleton<EventContentCollectionService>();
             services.AddSingleton<MiniGameMissionService>();
             services.AddSingleton<TableBoardMapService>();

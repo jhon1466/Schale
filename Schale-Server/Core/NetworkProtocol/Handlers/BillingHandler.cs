@@ -39,7 +39,13 @@ public class BillingHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
-        response.CountList = CurrentCashPurchases(db, account);
+        var counts = CurrentCashPurchases(db, account);
+        foreach (var streakCount in DailyRecordAttendanceService.BuildPurchasedCountList(account))
+        {
+            if (!counts.Any(x => x.ShopCashId == streakCount.ShopCashId))
+                counts.Add(streakCount);
+        }
+        response.CountList = counts;
         response.OrderList = [];
         response.MonthlyProductList = [];
         response.BlockedProductDBs = [];
@@ -65,7 +71,7 @@ public class BillingHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
-        response.CountList = [];
+        response.CountList = DailyRecordAttendanceService.BuildPurchasedCountList(account);
         response.OrderList = [];
         response.MonthlyProductList = [];
         response.BlockedProductDBs = [];
@@ -103,7 +109,7 @@ public class BillingHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
-        response.CountList = [];
+        response.CountList = DailyRecordAttendanceService.BuildPurchasedCountList(account);
         response.MonthlyProductList = [];
         response.BattlePassProductList = [];
 

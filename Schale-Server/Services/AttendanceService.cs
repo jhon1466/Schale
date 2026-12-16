@@ -26,7 +26,7 @@ public class AttendanceService
         _excelService = excelService;
     }
 
-    // Official only advertises books whose window is open, whose level gate the account passes, and whose TargetGroup matches the account's state - a Normal account never sees the Comeback/Newbie variants. Over-advertising desynchronises the client's claim loop into resubmitting already-claimed books (error 9000 on the wire).
+    // Official only advertises books whose window is open, whose level gate the account passes, and whose TargetGroup matches the account's state - a Normal account never sees the Comeback/Newbie variants.
     private List<AttendanceExcelT> OpenBooks(AccountDBServer account, DateTime now)
     {
         return _excelService.GetTable<AttendanceExcelT>()
@@ -37,7 +37,8 @@ public class AttendanceService
             .ToList();
     }
 
-    // the books Account_Auth should carry: open books with an unclaimed day today.
+    // Books Account_Auth should carry: open books with an unclaimed day today (sending an already-claimed-today
+    // book makes the client submit Day=0 and stall on the stamp popup).
     public List<AttendanceBookReward> BuildClaimableBooks(SchaleDataContext db, AccountDBServer account)
     {
         var now = account.GameSettings.ServerDateTime();
@@ -92,8 +93,8 @@ public class AttendanceService
             .FirstOrDefault(x => x.AttendanceBookUniqueId == bookUniqueId);
 
         // Idempotent: a client that re-submits an already-claimed (or completed) book gets the current state back instead of an error popup - the claim loop can desync after menu backouts and re-logins.
-        if (ClaimedToday(history, now) || NextDay(excel, history) <= 0)
-            return (BuildBook(excel), ToWire(history!));
+        if (history != null && (ClaimedToday(history, now) || NextDay(excel, history) <= 0))
+            return (BuildBook(excel), ToWire(history));
 
         var day = NextDay(excel, history);
 
@@ -194,8 +195,7 @@ public class AttendanceService
             TitleImagePath = excel.TitleImagePath ?? "",
             CountRule = excel.CountRule,
             CountReset = excel.CountReset,
-            // Not present in the generated AttendanceExcel model; official sends 1 on the basic book and 3 on the Event20Days book, so it is inferred from the book type.
-            TargetGroup = excel.Type == AttendanceType.Basic ? 1 : 3,
+            TargetGroup = (int)excel.TargetGroup,
             BookSize = excel.BookSize,
             StartDate = TryParse(excel.StartDate) ?? DateTime.MinValue,
             StartableEndDate = TryParse(excel.StartableEndDate) ?? DateTime.MaxValue,

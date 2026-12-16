@@ -11,7 +11,7 @@ namespace Schale.Commands
     {
         public UnlockAllCommand(IClientConnection connection, string[] args, bool validate = true) : base(connection, args, validate) { }
 
-        [Argument(0, @"^campaign$|^story$|^weekdungeon$|^schooldungeon$|^battlepass$|^mission$|^help$", "Target content name (campaign, story, weekdungeon, schooldungeon, battlepass, mission)", ArgumentFlags.IgnoreCase | ArgumentFlags.Optional)]
+        [Argument(0, @"^campaign$|^story$|^weekdungeon$|^schooldungeon$|^battlepass$|^specialpass$|^mission$|^help$", "Target content name (campaign, story, weekdungeon, schooldungeon, battlepass, specialpass, mission)", ArgumentFlags.IgnoreCase | ArgumentFlags.Optional)]
         public string target { get; set; } = string.Empty;
 
         public override async Task Execute()
@@ -184,8 +184,14 @@ namespace Schale.Commands
                             maxLevelReached = bp.PassLevel;
                     }
 
+                    var unlockedSpecial = await DailyRecordAttendanceService.UnlockAllSpecialPassesAsync(context, account);
                     await context.SaveChangesAsync();
-                    await connection.SendChatMessage($"Unlocked Battle Pass (Level {maxLevelReached} + Paid Track, all rewards ready to claim)!");
+                    await connection.SendChatMessage($"Unlocked Battle Pass (Level {maxLevelReached} + Paid Track) & {unlockedSpecial} Special Pass(es)!");
+                    break;
+
+                case "specialpass":
+                    var spCount = await DailyRecordAttendanceService.UnlockAllSpecialPassesAsync(context, account);
+                    await connection.SendChatMessage($"Unlocked {spCount} Work Support Campaign Special Pass(es)!");
                     break;
 
                 case "mission":

@@ -29,6 +29,7 @@ public class AccountHandler : ProtocolHandlerBase
     private readonly ParcelHandler _parcelHandler;
     private readonly CafeManager _cafeManager;
     private readonly BattlePassService _battlePassService;
+    private readonly DailyRecordAttendanceService? _dailyRecordAttendance;
 
     public AccountHandler(
         IProtocolHandlerRegistry registry,
@@ -40,7 +41,8 @@ public class AccountHandler : ProtocolHandlerBase
         AttendanceService attendanceService,
         ParcelHandler parcelHandler,
         CafeManager cafeManager,
-        BattlePassService? battlePassService = null) : base(registry)
+        BattlePassService? battlePassService = null,
+        DailyRecordAttendanceService? dailyRecordAttendance = null) : base(registry)
     {
         _sessionService = sessionService;
         _excelService = excelService;
@@ -51,6 +53,7 @@ public class AccountHandler : ProtocolHandlerBase
         _parcelHandler = parcelHandler;
         _cafeManager = cafeManager;
         _battlePassService = battlePassService ?? new BattlePassService(excelService);
+        _dailyRecordAttendance = dailyRecordAttendance;
     }
 
     [ProtocolHandler(Protocol.Account_CheckNexon)]
@@ -137,6 +140,12 @@ public class AccountHandler : ProtocolHandlerBase
         // Official's Auth carries the full definitions of books with an unclaimed day today, and [] once everything is claimed (off1 04:12 pre-claim: 2 books; off2/off3 later the same game day: []). Histories are always the account's complete record.
         response.AttendanceBookRewards = _attendanceService.BuildClaimableBooks(db, account);
         response.AttendanceHistoryDBs = _attendanceService.BuildHistories(db, account);
+        if (_dailyRecordAttendance != null)
+        {
+            var (streaks, seasons) = await _dailyRecordAttendance.SyncAndBuildAsync(db, account);
+            response.StreakRecordDBs = streaks;
+            response.SeasonRecordDBs = seasons;
+        }
         response.RepurchasableMonthlyProductCountDBs = [];
         response.MonthlyProductParcel = [];
         response.MonthlyProductMail = [];

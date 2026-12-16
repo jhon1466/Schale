@@ -95,20 +95,29 @@ def patch_xapk(xapk_path: Path, existing_apk: Path, output_apk: Path, public_key
 
         print(f"      Extraídos {len(lspatch_files)} archivos de LSPatch y stub classes.dex ({len(stub_classes_dex)} bytes)")
 
-        # 2. XAPK contents
+        # 2. XAPK / APKM contents
         with zipfile.ZipFile(xapk_path) as z_xapk:
-            base_apk_bytes = z_xapk.read("com.nexon.bluearchive.apk")
-            config_arm64_bytes = z_xapk.read("config.arm64_v8a.apk")
+            names = set(z_xapk.namelist())
+            base_name = "com.nexon.bluearchive.apk" if "com.nexon.bluearchive.apk" in names else "base.apk"
+            if base_name not in names:
+                raise FileNotFoundError(f"No se encontró base APK en {xapk_path} (entradas: {sorted(names)})")
+            base_apk_bytes = z_xapk.read(base_name)
 
-        # 3. Native libs from config_arm64_v8a
+            arm64_splits = [n for n in sorted(names) if n.endswith(".apk") and "arm64_v8a" in n]
+            if not arm64_splits:
+                raise FileNotFoundError(f"No se encontró split arm64_v8a en {xapk_path}")
+            arm64_blobs = [(n, z_xapk.read(n)) for n in arm64_splits]
+
+        # 3. Native libs from arm64_v8a split(s)
         native_libs: dict[str, bytes] = {}
         native_compress: dict[str, int] = {}
-        with zipfile.ZipFile(io.BytesIO(config_arm64_bytes)) as z_split:
-            for item in z_split.infolist():
-                if item.filename.startswith("lib/"):
-                    native_libs[item.filename] = z_split.read(item)
-                    native_compress[item.filename] = item.compress_type
-        print(f"      Cargadas {len(native_libs)} librerías nativas ARM64")
+        for split_name, split_bytes in arm64_blobs:
+            with zipfile.ZipFile(io.BytesIO(split_bytes)) as z_split:
+                for item in z_split.infolist():
+                    if item.filename.startswith("lib/"):
+                        native_libs[item.filename] = z_split.read(item)
+                        native_compress[item.filename] = item.compress_type
+        print(f"      Cargadas {len(native_libs)} librerías nativas ARM64 desde {arm64_splits}")
 
         # 4. Patch global-metadata.dat
         print("[2/6] Parcheando clave RSA del gateway en global-metadata.dat...")
@@ -205,7 +214,6 @@ def patch_xapk(xapk_path: Path, existing_apk: Path, output_apk: Path, public_key
         subprocess.run([
             apksigner, "sign",
             "--ks", str(keystore_path),
-            "--ks-key-alias", "schale",
             "--ks-pass", f"pass:{password}",
             "--key-pass", f"pass:{password}",
             "--out", str(output_apk),
@@ -231,11 +239,31 @@ def patch_xapk(xapk_path: Path, existing_apk: Path, output_apk: Path, public_key
         shutil.rmtree(work, ignore_errors=True)
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Patch Blue Archive XAPK/APKM into a single signed LSPatch APK.")
+    parser.add_argument("input", type=Path, help="Path to .xapk or .apkm")
+    parser.add_argument("--existing", type=Path, required=True, help="Existing LSPatch APK to reuse loader/module from")
+    parser.add_argument("--output", type=Path, required=True, help="Output single APK path")
+    parser.add_argument(
+        "--public-key",
+        type=Path,
+        default=Path(__file__).resolve().parents[2] / "Schale-Server" / "config" / "GatewayPublicKey.pem",
+        help="Path to GatewayPublicKey.pem",
+    )
+    parser.add_argument(
+        "--keystore",
+        type=Path,
+        default=Path.home() / ".shittim-android" / "release.jks",
+        help="Path to signing keystore (.jks with sibling .pass file)",
+    )
+    args = parser.parse_args()
+
     patch_xapk(
-        xapk_path=Path(r"E:\Documentos\Schale-Server\Blue+Archive-Free+Fest+Choice_1.96.474931_APKPure.xapk"),
-        existing_apk=Path(r"E:\Documentos\Schale-Server\BlueArchive-Schale.apk"),
-        output_apk=Path(r"E:\Documentos\Schale-Server\BlueArchive-Schale-1.96.474931.apk"),
-        public_key_path=Path(r"E:\Documentos\Schale-Server\Schale-Server\config\GatewayPublicKey.pem"),
-        keystore_path=Path(r"C:\Users\jhon\.schale-android\release.jks"),
+        xapk_path=args.input,
+        existing_apk=args.existing,
+        output_apk=args.output,
+        public_key_path=args.public_key,
+        keystore_path=args.keystore,
     )
 

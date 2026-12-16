@@ -115,6 +115,8 @@ namespace Schale.MX.NetworkProtocol
         // Official always emits these two (as [] when empty).
         public IEnumerable<object>? AccountLimitedFlashSaleDBs { get; set; } = new List<object>();
         public IEnumerable<long>? NewlyAddedShopCashIds { get; set; } = new List<long>();
+        public IEnumerable<StreakRecordDB>? StreakRecordDBs { get; set; }
+        public IEnumerable<AttendanceSeasonRecordDB>? SeasonRecordDBs { get; set; }
     }
 
     public class AccountAuth2Request : AccountAuthRequest
@@ -2987,6 +2989,59 @@ namespace Schale.MX.NetworkProtocol
         public override Protocol Protocol { get => Protocol.DailyRecord_Reward; }
         public ParcelResultDB? ParcelResultDB { get; set; }
         public DailyRecordDB? DailyRecordDB { get; set; }
+    }
+
+    public class DailyRecordClaimStreakRewardRequest : RequestPacket
+    {
+        public override Protocol Protocol { get => Protocol.DailyRecord_ClaimStreakReward; }
+        public long StreakRecordId { get; set; }
+    }
+
+    public class DailyRecordClaimStreakRewardResponse : ResponsePacket
+    {
+        public override Protocol Protocol { get => Protocol.DailyRecord_ClaimStreakReward; }
+        public ParcelResultDB? ParcelResultDB { get; set; }
+        public StreakRecordDB? StreakRecordDB { get; set; }
+    }
+
+    public class DailyRecordSupplementSeasonAttendanceRequest : RequestPacket
+    {
+        public override Protocol Protocol { get => Protocol.DailyRecord_SupplementSeasonAttendance; }
+        public long SeasonRecordId { get; set; }
+        public int SupplementDays { get; set; }
+    }
+
+    public class DailyRecordSupplementSeasonAttendanceResponse : ResponsePacket
+    {
+        public override Protocol Protocol { get => Protocol.DailyRecord_SupplementSeasonAttendance; }
+        public ParcelResultDB? ParcelResultDB { get; set; }
+        public AttendanceSeasonRecordDB? SeasonRecordDB { get; set; }
+    }
+
+    public class DailyRecordClaimSeasonRewardRequest : RequestPacket
+    {
+        public override Protocol Protocol { get => Protocol.DailyRecord_ClaimSeasonReward; }
+        public long SeasonRecordId { get; set; }
+    }
+
+    public class DailyRecordClaimSeasonRewardResponse : ResponsePacket
+    {
+        public override Protocol Protocol { get => Protocol.DailyRecord_ClaimSeasonReward; }
+        public ParcelResultDB? ParcelResultDB { get; set; }
+        public AttendanceSeasonRecordDB? SeasonRecordDB { get; set; }
+    }
+
+    public class DailyRecordRestoreStreakAttendanceRequest : RequestPacket
+    {
+        public override Protocol Protocol { get => Protocol.DailyRecord_RestoreStreakAttendance; }
+        public long StreakRecordId { get; set; }
+    }
+
+    public class DailyRecordRestoreStreakAttendanceResponse : ResponsePacket
+    {
+        public override Protocol Protocol { get => Protocol.DailyRecord_RestoreStreakAttendance; }
+        public ParcelResultDB? ParcelResultDB { get; set; }
+        public StreakRecordDB? StreakRecordDB { get; set; }
     }
 
     public class EchelonListRequest : RequestPacket
