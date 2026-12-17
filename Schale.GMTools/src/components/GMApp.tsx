@@ -74,7 +74,7 @@ export default function GMApp() {
   return (
     <div class="app-shell flex h-screen w-screen overflow-hidden">
       {/* ── sidebar ── */}
-      <aside class="sidebar flex w-[236px] shrink-0 flex-col px-3 py-5">
+      <aside class="sidebar flex w-[188px] shrink-0 flex-col px-2.5 py-4 lg:w-[236px] lg:px-3 lg:py-5">
         <div class="flex items-center gap-3 px-2 pb-7">
           <div class="brand-mark size-12 shrink-0"><img src="/game-ui/Image_Char_Arona.png" alt="Arona" class="size-full object-cover"/></div>
           <div>
@@ -108,7 +108,7 @@ export default function GMApp() {
               const quotes = tr().aronaQuotes;
               notify(quotes[Math.floor(Math.random() * quotes.length)]);
             }}
-            class="float mx-auto -mb-2 w-[150px] cursor-pointer drop-shadow-[0_8px_16px_#0006] transition hover:scale-105"
+            class="mx-auto -mb-2 w-[124px] cursor-pointer transition-transform hover:scale-105 lg:w-[150px]"
           />
           <button class="primary-button w-full" disabled={!status()?.gameFound} title={status()?.gameFound ? tr().openGame : tr().noGame}
             onClick={() => void call('manager_play').catch((e) => notify(String(e), true))}>
@@ -120,7 +120,7 @@ export default function GMApp() {
 
       {/* ── main ── */}
       <main class="main-canvas flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header class="topbar flex h-[84px] shrink-0 items-center justify-between px-8">
+        <header class="topbar flex min-h-[72px] shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-2 lg:h-[84px] lg:flex-nowrap lg:px-8">
           <img src="/game-ui/Bg_Public_Halo_1.png" alt="" class="topbar-halo"/>
           <div>
             <div class="crumb">Schale / {routeNav()[0]}</div>
@@ -136,7 +136,7 @@ export default function GMApp() {
                 <option value="ja" style={{ background: "#ffffff", color: "#1b2c40" }}>日本語</option>
               </select>
             </label>
-            <label class="flex items-center gap-2 rounded-md bg-white/20 px-3 py-1.5 text-[11px] font-bold backdrop-blur">
+            <label class="flex items-center gap-2 rounded-md bg-white/25 px-3 py-1.5 text-[11px] font-bold">
               UID <input class="w-[90px] bg-transparent text-white outline-none placeholder:text-white/60" placeholder="ServerId" value={uid()} onInput={(e) => rememberUid(e.currentTarget.value.trim())}/>
             </label>
             <span class={`flex items-center gap-2 rounded-md px-3 py-2 text-[11px] font-extrabold ${online() ? 'bg-white text-ba-blue' : 'bg-white/20 text-white'}`}>
@@ -145,7 +145,7 @@ export default function GMApp() {
           </div>
         </header>
 
-        <div class="flex-1 overflow-y-auto px-8 py-6">
+        <div class="flex-1 overflow-y-auto px-4 py-4 lg:px-8 lg:py-6">
           <Show when={tab() === 'server'}>
             <ServerPanel status={status()} progress={progress()} logs={logs()} notify={notify} refresh={refresh}
               clearLogs={() => { setLogs([]); void call('manager_clear_logs'); }}/>
@@ -219,9 +219,9 @@ function Overview(props: { status?: Status; go: (t: Tab) => void }) {
     onCleanup(() => clearInterval(id));
   });
   return <>
-    <section class="arona-hero mb-6 flex items-center gap-6 px-6 py-4">
+    <section class="arona-hero mb-6 flex flex-col items-center gap-5 p-4 lg:flex-row lg:items-center lg:gap-6 lg:px-6 lg:py-5">
       <AronaSpine onInteract={nextQuote}/>
-      <div class="max-w-xl">
+      <div class="w-full min-w-0 flex-1 lg:max-w-xl">
         <div class="label-sm mb-2 text-ba-blue">{tr().aronaTitle}</div>
         <div class="arona-bubble cursor-pointer transition hover:shadow-md" onClick={nextQuote}>{message()}</div>
         <div class="mt-4 flex gap-3">
@@ -230,7 +230,7 @@ function Overview(props: { status?: Status; go: (t: Tab) => void }) {
         </div>
       </div>
     </section>
-    <div class="grid grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <Stat icon="fa-solid fa-wifi" label={tr().status} value={s()?.running ? tr().enLinea : tr().detenido} hint={s()?.settings.apiUrl ?? ''}/>
       <Stat icon="fa-solid fa-clock" tone="yellow" label={tr().uptime} value={uptime(s()?.uptimeSeconds)} hint={tr().uptimeHint}/>
       <Stat icon="fa-solid fa-code-commit" tone="pink" label={tr().version} value={short(s()?.localCommit)} hint={s()?.update.updateAvailable ? tr().updAvail : tr().upToDate}/>
@@ -449,7 +449,7 @@ function Console(props: { online: boolean; notify: (m: string, e?: boolean) => v
   };
   return <Offline online={props.online}>
     <Heading title={tr().gmConsole} hint={fmt(tr().cmdHint, { uid: props.uid || tr().noUid })}/>
-    <div class="grid grid-cols-[.7fr_1.3fr] gap-5">
+    <div class="grid grid-cols-1 gap-5 lg:grid-cols-[.7fr_1.3fr]">
       <section class="surface-card p-5">
         <h3 class="card-title mb-3"><Fa icon="fa-solid fa-bolt" class="mr-1.5 text-ba-blue"/>{tr().quickCmds}</h3>
         <div class="flex flex-wrap gap-2"><For each={COMMANDS}>{(c) => <button class="chip-btn" onClick={() => setCmd(c)}>{c}</button>}</For></div>

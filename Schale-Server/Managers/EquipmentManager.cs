@@ -44,23 +44,43 @@ namespace Schale_Server.Managers
             equipmentExpLevelDatas = new ExpLevelData().ConvertExpLevelData(equipmentLevelExcel);
         }
 
-        public async Task<(CharacterDBServer, EquipmentDBServer, EquipmentDBServer)> EquipmentEquip(
+        public async Task<(CharacterDBServer, EquipmentDBServer?, EquipmentDBServer)> EquipmentEquip(
             SchaleDataContext context, AccountDBServer account, EquipmentItemEquipRequest req)
         {
-            var originalStack = context.Equipments.FirstOrDefault(x => x.ServerId == req.EquipmentServerId)
+            var originalStack = context.Equipments.FirstOrDefault(x =>
+                    x.AccountServerId == account.ServerId &&
+                    x.ServerId == req.EquipmentServerId &&
+                    x.BoundCharacterServerId == 0)
                 ?? throw new WebAPIException(WebAPIErrorCode.EquipmentNotFound);
 
-            originalStack.StackCount--;
-            if (originalStack.StackCount <= 0) context.Equipments.Remove(originalStack);
-            else context.Equipments.Update(originalStack);
+            EquipmentDBServer? remainingStack;
+            EquipmentDBServer equippedEquipment;
 
-            var newEquipment = new EquipmentDBServer()
+            if (originalStack.StackCount <= 1)
             {
-                UniqueId = originalStack.UniqueId,
-                StackCount = 1,
-                BoundCharacterServerId = req.CharacterServerId,
-            };
-            context.AddEquipment(account.ServerId, [newEquipment]);
+                // Bind the last piece in-place instead of deleting it and returning a StackCount=0 row,
+                // which leaves a ghost x1 stack in the client's inventory and causes ErrorCode 3000 on next equip.
+                originalStack.StackCount = 1;
+                originalStack.BoundCharacterServerId = req.CharacterServerId;
+                context.Equipments.Update(originalStack);
+                remainingStack = null;
+                equippedEquipment = originalStack;
+            }
+            else
+            {
+                originalStack.StackCount--;
+                context.Equipments.Update(originalStack);
+                remainingStack = originalStack;
+
+                equippedEquipment = new EquipmentDBServer()
+                {
+                    UniqueId = originalStack.UniqueId,
+                    StackCount = 1,
+                    BoundCharacterServerId = req.CharacterServerId,
+                };
+                context.AddEquipment(account.ServerId, [equippedEquipment]);
+            }
+
             await context.SaveChangesAsync();
 
             var equippedCharacter = context.Characters.FirstOrDefault(x => x.ServerId == req.CharacterServerId)
@@ -70,12 +90,12 @@ namespace Schale_Server.Managers
             while (equippedCharacter.EquipmentServerIds.Count < 3)
                 equippedCharacter.EquipmentServerIds.Add(0);
 
-            equippedCharacter.EquipmentServerIds[req.SlotIndex] = newEquipment.ServerId;
+            equippedCharacter.EquipmentServerIds[req.SlotIndex] = equippedEquipment.ServerId;
             context.Characters.Update(equippedCharacter);
 
             await context.SaveChangesAsync();
 
-            return (equippedCharacter, originalStack, newEquipment);
+            return (equippedCharacter, remainingStack, equippedEquipment);
         }
 
         public async Task<(EquipmentDBServer, ConsumeResultDB)> EquipmentLevelUp(

@@ -54,10 +54,12 @@ public class EquipmentHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
-        var (equippedCharacter, originalStack, newEquipment) = await _equipmentManager.EquipmentEquip(db, account, request);
+        var (equippedCharacter, remainingStack, equippedEquipment) = await _equipmentManager.EquipmentEquip(db, account, request);
 
         response.CharacterDB = equippedCharacter.ToMap(_mapper);
-        response.EquipmentDBs = [newEquipment.ToMap(_mapper), originalStack.ToMap(_mapper)];
+        response.EquipmentDBs = remainingStack != null
+            ? [equippedEquipment.ToMap(_mapper), remainingStack.ToMap(_mapper)]
+            : [equippedEquipment.ToMap(_mapper)];
 
         return response;
     }
@@ -80,7 +82,10 @@ public class EquipmentHandler : ProtocolHandlerBase
         var updatedMissions = _missionService.UpdateMissionProgress(
             db, account, MissionCompleteConditionType.Achieve_EquipmentLevelUpCount);
         if (updatedMissions.Count > 0)
+        {
+            await db.SaveChangesAsync();
             response.MissionProgressDBs = updatedMissions;
+        }
 
         return response;
     }

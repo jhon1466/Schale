@@ -234,7 +234,10 @@ public class CafeHandler : ProtocolHandlerBase
         var updatedMissions = _missionService.UpdateMissionProgress(
             db, account, MissionCompleteConditionType.Reset_CafeInteractionCount);
         if (updatedMissions.Count > 0)
+        {
+            await db.SaveChangesAsync();
             response.MissionProgressDBs = updatedMissions;
+        }
 
         return response;
     }

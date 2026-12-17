@@ -53,7 +53,7 @@ export default function ServerPanel(props: Props) {
       {/* status + main actions */}
       <section class="surface-card p-5">
         <div class="flex items-start justify-between gap-6">
-          <div class="grid flex-1 grid-cols-4 gap-5">
+          <div class="grid flex-1 grid-cols-2 gap-4 xl:grid-cols-4">
             <Info label={tr().status} value={s()?.busy ? tr().updating : s()?.running ? tr().enLinea : s()?.installed ? tr().detenido : tr().sinInstalar}
               dot={s()?.busy ? 'busy' : s()?.running ? 'online' : ''} />
             <Info label={tr().installedCommit} value={short(local())} mono />
@@ -88,7 +88,7 @@ export default function ServerPanel(props: Props) {
         </Show>
       </section>
 
-      <div class="grid grid-cols-[1.1fr_.9fr] gap-5">
+      <div class="grid grid-cols-1 gap-5 xl:grid-cols-[1.1fr_.9fr]">
         {/* commits */}
         <section class="surface-card p-5">
           <div class="mb-3 flex items-center justify-between">
@@ -140,14 +140,14 @@ export default function ServerPanel(props: Props) {
             <input type="checkbox" class="toggle" checked={settings()?.offlineMode ?? false}
               onChange={(e) => void save({ ...(settings() as Settings), offlineMode: e.currentTarget.checked })}/>
           </label>
-          <div class="grid grid-cols-[1fr_110px_110px] gap-3">
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-[1fr_100px_100px]">
             <label class="field-label">{tr().repo}<input class="input-field" value={settings()?.repoUrl ?? ''} onInput={(e) => edit('repoUrl', e.currentTarget.value)}/></label>
             <label class="field-label">{tr().branch}<input class="input-field" value={settings()?.branch ?? ''} onInput={(e) => edit('branch', e.currentTarget.value)}/></label>
             <label class="field-label">{tr().everyMin}<input class="input-field" type="number" min="1" max="240" value={settings()?.pollMinutes ?? 5} onInput={(e) => edit('pollMinutes', Number(e.currentTarget.value) || 5)}/></label>
           </div>
           <label class="field-label">{tr().sourceCode}
             <input class="input-field" placeholder={s()?.sourceDir} value={settings()?.sourceDir ?? ''} onInput={(e) => edit('sourceDir', e.currentTarget.value)}/></label>
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label class="field-label">{tr().serverApi}<input class="input-field" value={settings()?.apiUrl ?? ''} onInput={(e) => edit('apiUrl', e.currentTarget.value)}/></label>
             <label class="field-label">{tr().baFolder}
               <div class="flex gap-1.5">

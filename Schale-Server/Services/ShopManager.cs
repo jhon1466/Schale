@@ -287,6 +287,23 @@ public class ShopManager
         if (characterSlot < 0)
             return null;
 
+        // Validate that the account actually owns enough of every required cost item (e.g. 200 Archive/Recruit Points)
+        // before granting the student, preventing infinite redemptions if the client state is stale.
+        if (req.Cost?.ParcelInfos != null)
+        {
+            foreach (var costParcel in ParcelResult.ConvertParcelResult(req.Cost.ParcelInfos))
+            {
+                if (costParcel.Type == ParcelType.Item && costParcel.Amount > 0)
+                {
+                    var owned = context.Items.FirstOrDefault(x =>
+                        x.AccountServerId == account.ServerId &&
+                        x.UniqueId == costParcel.Id);
+                    if (owned == null || owned.StackCount < costParcel.Amount)
+                        throw new WebAPIException(WebAPIErrorCode.ItemNotFound);
+                }
+            }
+        }
+
         var (accountCurrency, consumedItems, _) = await ConsumeCurrency(context, account, req);
 
         var character = _characterExcels.GetCharacter(goods.ParcelId[characterSlot]);

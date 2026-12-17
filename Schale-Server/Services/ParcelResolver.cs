@@ -188,14 +188,16 @@ public class ParcelResolver
             {
                 Context.Equipments.Remove(equipment);
                 ParcelResult.RemovedEquipmentIds.Add(equipment.ServerId);
+                ParcelResult.EquipmentDBs.Remove(equipment.ServerId);
             }
             else
+            {
                 equipment.StackCount += parcel.Amount;
-
-            if (ParcelResult.EquipmentDBs.TryGetValue(equipment.ServerId, out EquipmentDB? value))
-                value.StackCount = equipment.StackCount;
-            else
-                ParcelResult.EquipmentDBs.Add(equipment.ServerId, equipment.ToMap(Mapper));
+                if (ParcelResult.EquipmentDBs.TryGetValue(equipment.ServerId, out EquipmentDB? value))
+                    value.StackCount = equipment.StackCount;
+                else
+                    ParcelResult.EquipmentDBs.Add(equipment.ServerId, equipment.ToMap(Mapper));
+            }
         }
         CreateParcelInfo(parcel);
     }
@@ -223,6 +225,7 @@ public class ParcelResolver
         {
             if ((item.StackCount + parcel.Amount) <= 0)
             {
+                item.StackCount = 0;
                 Context.Items.Remove(item);
                 ParcelResult.RemovedItemIds.Add(item.ServerId);
             }

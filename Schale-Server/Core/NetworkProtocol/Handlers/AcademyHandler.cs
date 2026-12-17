@@ -257,15 +257,17 @@ public class AcademyHandler : ProtocolHandlerBase
         else
             db.Academies.Update(academy);
 
-        await db.SaveChangesAsync();
-
-        response.AcademyDB = _mapper.Map<AcademyDB>(academy);
-
         // Official's Academy_AttendSchedule ticks the schedule dailies (MissionProgressDBs on every captured attend).
         var updatedMissions = _missionService.UpdateMissionProgress(
             db, account, MissionCompleteConditionType.Reset_CompleteScheduleCount);
+        updatedMissions.AddRange(_missionService.UpdateMissionProgress(
+            db, account, MissionCompleteConditionType.Reset_CompleteScheduleGroupCount, 1, zone.LocationId));
         if (updatedMissions.Count > 0)
             response.MissionProgressDBs = updatedMissions;
+
+        await db.SaveChangesAsync();
+
+        response.AcademyDB = _mapper.Map<AcademyDB>(academy);
 
         return response;
     }
