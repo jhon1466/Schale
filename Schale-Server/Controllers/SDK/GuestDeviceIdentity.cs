@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -69,10 +70,13 @@ internal static class GuestDeviceIdentity
             }
         }
 
-        // In Full Offline Mode on PC, disabling Wi-Fi/Ethernet changes the active NIC MAC address
-        // that Nexon's Toy SDK hashes into its uuid header. Reuse the existing primary account's
-        // Steam local ID so offline mode logs into the same Sensei account instead of creating a new one.
-        if (!string.IsNullOrWhiteSpace(OfflineFallbackLocalId))
+        // On local PC (loopback) or Full Offline Mode, changing active Wi-Fi/Ethernet/VPN changes the NIC MAC
+        // that Nexon's Toy SDK hashes into its uuid header. Reuse the existing primary account's Steam local ID
+        // for loopback clients so local PC sessions never create duplicate accounts, while remote LAN/Android
+        // players still keep their own per-device identities.
+        if (!string.IsNullOrWhiteSpace(OfflineFallbackLocalId) &&
+            (Environment.GetEnvironmentVariable("SCHALE_OFFLINE_MODE") == "1" ||
+             (request.HttpContext.Connection.RemoteIpAddress is { } remoteIp && IPAddress.IsLoopback(remoteIp))))
             return OfflineFallbackLocalId;
 
         if (seed == null)

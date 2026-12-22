@@ -306,8 +306,7 @@ namespace Schale.CLI
                     var parcelHandler = scope.ServiceProvider.GetRequiredService<ParcelHandler>();
                     AccountInitializationService.Initialize(excelService, parcelHandler);
 
-                    if (Environment.GetEnvironmentVariable("SCHALE_OFFLINE_MODE") == "1"
-                        && !Config.Instance.ServerConfiguration.IsAndroidClient)
+                    if (!Config.Instance.ServerConfiguration.IsAndroidClient)
                     {
                         long? offlinePublisherId = null;
                         var selectedId = Config.Instance.ServerConfiguration.SelectedAccountId;
@@ -334,7 +333,7 @@ namespace Schale.CLI
                         if (offlinePublisherId != null)
                         {
                             Schale_Server.Controllers.SDK.GuestDeviceIdentity.SetOfflineFallbackPublisherId(offlinePublisherId);
-                            Log.Information("Offline mode pinned Steam identity to existing PublisherAccountId={PublisherAccountId}", offlinePublisherId);
+                            Log.Information("Local PC Steam identity pinned to existing PublisherAccountId={PublisherAccountId}", offlinePublisherId);
                         }
                     }
 
