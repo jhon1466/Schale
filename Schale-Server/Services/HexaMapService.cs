@@ -179,7 +179,132 @@ public class HexaMapService
             });
         }
 
+        // Apply start-event TileHide / TileSpawn commands so switch-gated tiles start hidden
+        // instead of visible from turn 0 (e.g. strategymap_1031101 StartEvent HexaCommandTileHide).
+        if (hexaTileMap.Events != null)
+        {
+            foreach (var hexaEvent in hexaTileMap.Events)
+            {
+                if (hexaEvent.HexaConditions == null ||
+                    !hexaEvent.HexaConditions.Any(c => c is HexaConditionStartCampaign))
+                    continue;
+
+                ApplyTileCommands(hexaTileMap, hexaEvent.HexaCommands, tileDataset);
+            }
+        }
+
         return tileDataset;
+    }
+
+    public static bool ApplyArriveTileEvents(
+        HexaTileMap map,
+        HexLocation arrivedLocation,
+        Dictionary<int, HexaTileState>? tileMapStates,
+        Dictionary<long, List<long>>? alreadyActivated)
+    {
+        if (map.Events == null || tileMapStates == null)
+            return false;
+
+        var changed = false;
+        foreach (var hexaEvent in map.Events)
+        {
+            var conditions = hexaEvent.HexaConditions;
+            if (conditions == null || conditions.Count == 0)
+                continue;
+
+            var arriveConditions = conditions.OfType<HexaConditionArriveTile>().ToList();
+            if (arriveConditions.Count == 0)
+                continue;
+
+            var reusable = arriveConditions.Any(c => c.Resuable);
+            if (!reusable && alreadyActivated?.ContainsKey(hexaEvent.EventId) == true)
+                continue;
+
+            var matched = arriveConditions.Any(c =>
+                c.TileLocation.x == arrivedLocation.x &&
+                c.TileLocation.y == arrivedLocation.y &&
+                c.TileLocation.z == arrivedLocation.z);
+            if (!matched)
+                continue;
+
+            if (alreadyActivated != null && !reusable)
+                alreadyActivated[hexaEvent.EventId] = conditions.Select(c => c.ConditionId).ToList();
+
+            if (ApplyTileCommands(map, hexaEvent.HexaCommands, tileMapStates))
+                changed = true;
+        }
+
+        return changed;
+    }
+
+    public static bool CollapseDisposableTile(
+        HexaTileMap map,
+        HexLocation2D? departedLocation,
+        Dictionary<int, HexaTileState>? tileMapStates)
+    {
+        if (departedLocation == null || map.HexaTileList == null || tileMapStates == null)
+            return false;
+
+        for (var i = 0; i < map.HexaTileList.Count; i++)
+        {
+            var tile = map.HexaTileList[i];
+            if (tile.Location.x == departedLocation.x &&
+                tile.Location.y == departedLocation.y &&
+                tile.Location.z == departedLocation.z &&
+                !string.IsNullOrEmpty(tile.ResourcePath) &&
+                tile.ResourcePath.Contains("DisposableTileObject", StringComparison.OrdinalIgnoreCase) &&
+                tileMapStates.TryGetValue(i, out var state) &&
+                !state.IsHide)
+            {
+                state.IsHide = true;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ApplyTileCommands(
+        HexaTileMap map,
+        IList<HexaCommand>? commands,
+        Dictionary<int, HexaTileState> tileMapStates)
+    {
+        if (commands == null || map.HexaTileList == null)
+            return false;
+
+        var changed = false;
+        foreach (var cmd in commands)
+        {
+            List<HexLocation>? locations = null;
+            bool hide = false;
+            if (cmd is HexaCommandTileHide tileHide)
+            {
+                locations = tileHide.TileLocations;
+                hide = true;
+            }
+            else if (cmd is HexaCommandTileSpawn tileSpawn)
+            {
+                locations = tileSpawn.TileLocations;
+                hide = false;
+            }
+
+            if (locations == null || locations.Count == 0)
+                continue;
+
+            for (var i = 0; i < map.HexaTileList.Count; i++)
+            {
+                var tileLoc = map.HexaTileList[i].Location;
+                if (locations.Any(l => l.x == tileLoc.x && l.y == tileLoc.y && l.z == tileLoc.z) &&
+                    tileMapStates.TryGetValue(i, out var state) &&
+                    state.IsHide != hide)
+                {
+                    state.IsHide = hide;
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
     }
 
     public static List<HexaUnit> DeployHexaUnitList(List<HexaUnit> hexaUnitData)

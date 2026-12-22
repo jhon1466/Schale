@@ -374,6 +374,17 @@ public class ConcentrateCampaignManager
             HexaMapService.AddHexaDisplayInfo(moveReq.EchelonEntityId, moveReq.DestPosition),
         };
 
+        // Trigger breakable/collapsing tile on departure (DisposableTileObject) and footprint switch / ArriveTile events.
+        var hexaDataForMove = await _hexaMapService.LoadState(stageSaveData.StageUniqueId);
+        if (preMove?.Location != null)
+            HexaMapService.CollapseDisposableTile(hexaDataForMove, preMove.Location, stageSaveData.TileMapStates);
+        stageSaveData.ActivatedHexaEventsAndConditions ??= new Dictionary<long, List<long>>();
+        HexaMapService.ApplyArriveTileEvents(
+            hexaDataForMove,
+            moveReq.DestPosition,
+            stageSaveData.TileMapStates,
+            stageSaveData.ActivatedHexaEventsAndConditions);
+
         // Collect / activate strategy objects (gift boxes, stat buffs, heal tiles, beacons) located on the destination tile.
         if (stageSaveData.StrategyObjects is { Count: > 0 })
         {

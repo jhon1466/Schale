@@ -6,6 +6,7 @@ using Schale.Data.GameModel;
 using Schale.Data.ModelMapping;
 using Schale.Excel;
 using Schale.FlatData;
+using Schale.MX.Core.Math;
 using Schale.MX.GameLogic.Parcel;
 using Schale.MX.Logic.Battles;
 using Schale.MX.Logic.Battles.Summary;
@@ -47,7 +48,7 @@ public class SchoolDungeonManager
         return parcelResolver.ParcelResult;
     }
 
-    public async Task<(SchoolDungeonStageHistoryDBServer, ParcelResultDB)> SchoolDungeonBattleResult(
+    public async Task<(SchoolDungeonStageHistoryDBServer, ParcelResultDB, List<ParcelInfo>, List<ParcelInfo>)> SchoolDungeonBattleResult(
         SchaleDataContext context,
         AccountDBServer account,
         SchoolDungeonBattleResultRequest req)
@@ -61,8 +62,11 @@ public class SchoolDungeonManager
         if (!CheckIfCleared(req.Summary))
         {
             var retreatParcel = await SchoolDungeonRetreat(context, account, req.StageUniqueId);
-            return (historyDb, retreatParcel);
+            return (historyDb, retreatParcel, [], []);
         }
+
+        var isFirstClear = historyDb == null;
+        var wasThreeStar = historyDb != null && historyDb.StarFlags.Length > 0 && historyDb.StarFlags.All(x => x);
 
         if (historyDb == null)
         {
@@ -87,9 +91,23 @@ public class SchoolDungeonManager
             context.Entry(historyDb).State = EntityState.Modified;
         }
 
+        var isNowThreeStar = historyDb.StarFlags.Length > 0 && historyDb.StarFlags.All(x => x);
+        var grantThreeStar = !wasThreeStar && isNowThreeStar;
+
         var dungeonRewards = _excelTableService.GetTable<SchoolDungeonRewardExcelT>();
         var rewardDatas = dungeonRewards.GetAllRewardsByGroupId(schoolDungeonExcel.StageRewardId);
-        var parcelInfo = GetCalcProbability(rewardDatas);
+
+        var defaultRewards = GetCalcProbability(rewardDatas.Where(x => x.RewardTag != RewardTag.FirstClear && x.RewardTag != RewardTag.ThreeStar));
+        var firstClearRewards = isFirstClear
+            ? GetCalcProbability(rewardDatas.Where(x => x.RewardTag == RewardTag.FirstClear))
+            : [];
+        var threeStarRewards = grantThreeStar
+            ? GetCalcProbability(rewardDatas.Where(x => x.RewardTag == RewardTag.ThreeStar))
+            : [];
+
+        var parcelInfo = new List<ParcelResult>(defaultRewards);
+        parcelInfo.AddRange(firstClearRewards);
+        parcelInfo.AddRange(threeStarRewards);
 
         var parcelAccount = ParcelResult.ConvertParcelResult(
             schoolDungeonExcel.StageEnterCostType,
@@ -102,7 +120,23 @@ public class SchoolDungeonManager
 
         await context.SaveChangesAsync();
 
-        return (historyDb, parcelResultDb);
+        var firstClearInfos = firstClearRewards.Select(r => new ParcelInfo
+        {
+            Key = new ParcelKeyPair { Type = r.Type, Id = r.Id },
+            Amount = r.Amount,
+            Multiplier = BasisPoint.One,
+            Probability = BasisPoint.One
+        }).ToList();
+
+        var threeStarInfos = threeStarRewards.Select(r => new ParcelInfo
+        {
+            Key = new ParcelKeyPair { Type = r.Type, Id = r.Id },
+            Amount = r.Amount,
+            Multiplier = BasisPoint.One,
+            Probability = BasisPoint.One
+        }).ToList();
+
+        return (historyDb, parcelResultDb, firstClearInfos, threeStarInfos);
     }
 
     public async Task<ParcelResultDB> SchoolDungeonRetreat(

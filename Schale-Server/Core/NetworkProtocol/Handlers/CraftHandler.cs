@@ -314,7 +314,7 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
             ResolveNodeResults(selectedNodes);
 
             slot.StartTime = now;
-            slot.EndTime = now + TierDuration * selectedNodes.Count;
+            slot.EndTime = now + CalculateCraftDuration(selectedNodes);
 
             db.CraftInfos.Update(slot);
             await db.SaveChangesAsync();
@@ -388,12 +388,16 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
 
             // The claimed slot clears: official's post-reward Craft_List omits it.
             db.CraftInfos.Remove(slot);
-            await db.SaveChangesAsync();
 
             var updatedMissions = _missionService.UpdateMissionProgress(
                 db, account, MissionCompleteConditionType.Reset_CraftCount);
             if (updatedMissions.Count > 0)
                 response.MissionProgressDBs = updatedMissions;
+
+            await db.SaveChangesAsync();
+
+            var remaining = db.CraftInfos.Where(x => x.AccountServerId == account.ServerId).ToList();
+            response.CraftInfos = remaining.Count > 0 ? _mapper.Map<List<CraftInfoDB>>(remaining) : null;
 
             return response;
         }
@@ -467,15 +471,19 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
             response.ParcelResultDB = parcelResolver.ParcelResult;
 
             db.CraftInfos.RemoveRange(finished);
+
+            if (finished.Count > 0)
+            {
+                var updatedMissions = _missionService.UpdateMissionProgress(
+                    db, account, MissionCompleteConditionType.Reset_CraftCount, finished.Count);
+                if (updatedMissions.Count > 0)
+                    response.MissionProgressDBs = updatedMissions;
+            }
+
             await db.SaveChangesAsync();
 
             var remaining = db.CraftInfos.Where(x => x.AccountServerId == account.ServerId).ToList();
             response.CraftInfos = remaining.Count > 0 ? _mapper.Map<List<CraftInfoDB>>(remaining) : null;
-
-            var updatedMissions = _missionService.UpdateMissionProgress(
-                db, account, MissionCompleteConditionType.Reset_CraftCount);
-            if (updatedMissions.Count > 0)
-                response.MissionProgressDBs = updatedMissions;
 
             return response;
         }
@@ -835,6 +843,49 @@ namespace Schale_Server.Core.NetworkProtocol.Handlers
                     };
                 }
             }
+        }
+
+        private TimeSpan CalculateCraftDuration(List<CraftNodeDB> selectedNodes)
+        {
+            var items = _excelService.GetTable<ItemExcelT>();
+            var furnitures = _excelService.GetTable<FurnitureExcelT>();
+            var equipments = _excelService.GetTable<EquipmentExcelT>();
+
+            var total = TimeSpan.Zero;
+            foreach (var node in selectedNodes)
+            {
+                Rarity? rarity = null;
+                var key = node.CraftNodeResult?.ParcelInfo?.Key;
+                if (key != null)
+                {
+                    rarity = key.Type switch
+                    {
+                        ParcelType.Item => items.FirstOrDefault(x => x.Id == key.Id)?.Rarity,
+                        ParcelType.Furniture => furnitures.FirstOrDefault(x => x.Id == key.Id)?.Rarity,
+                        ParcelType.Equipment => equipments.FirstOrDefault(x => x.Id == key.Id)?.Rarity,
+                        _ => null
+                    };
+                }
+
+                // Official Blue Archive crafting durations by rolled rarity:
+                // Normal/Rare -> 1h 30m, Gold (SR) -> 3h, Purple/Superior (SSR) -> 6h.
+                var nodeDuration = rarity switch
+                {
+                    Rarity.SSR => TimeSpan.FromHours(6),
+                    Rarity.SR => TimeSpan.FromHours(3),
+                    Rarity.R => TimeSpan.FromMinutes(90),
+                    Rarity.N => TimeSpan.FromMinutes(90),
+                    _ => node.NodeQuality switch
+                    {
+                        >= 3 => TimeSpan.FromHours(6),
+                        2 => TimeSpan.FromHours(3),
+                        _ => TimeSpan.FromMinutes(90)
+                    }
+                };
+                total += nodeDuration;
+            }
+
+            return total > TimeSpan.Zero ? total : TimeSpan.FromMinutes(90);
         }
 
         private static CraftInfoDBServer? GetSlot(SchaleDataContext db, long accountServerId, long slotId) =>

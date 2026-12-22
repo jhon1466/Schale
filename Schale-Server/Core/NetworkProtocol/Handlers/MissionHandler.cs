@@ -516,6 +516,12 @@ public class MissionHandler : ProtocolHandlerBase
                 MissionCompleteConditionType.Reset_DailyMissionFulfill, 
                 1
             );
+            updatedMetaMissions.AddRange(_missionService.UpdateMissionProgress(
+                db,
+                account,
+                MissionCompleteConditionType.Reset_DayCompleteMission,
+                1
+            ));
             
             // so the client sees the meta-mission progress bar move
             response.MissionProgressDBs = updatedMetaMissions;
@@ -643,6 +649,11 @@ public class MissionHandler : ProtocolHandlerBase
                 account,
                 MissionCompleteConditionType.Reset_DailyMissionFulfill,
                 claimedDailyCount);
+            updatedMetaMissions.AddRange(_missionService.UpdateMissionProgress(
+                db,
+                account,
+                MissionCompleteConditionType.Reset_DayCompleteMission,
+                claimedDailyCount));
 
             if (updatedMetaMissions.Count > 0)
                 response.MissionProgressDBs = updatedMetaMissions;

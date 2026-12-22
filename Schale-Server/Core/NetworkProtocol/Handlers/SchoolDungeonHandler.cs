@@ -69,7 +69,7 @@ public class SchoolDungeonHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
-        var (historyDb, parcelResultDb) = await _schoolDungeonManager.SchoolDungeonBattleResult(db, account, request);
+        var (historyDb, parcelResultDb, firstClearReward, threeStarReward) = await _schoolDungeonManager.SchoolDungeonBattleResult(db, account, request);
 
         response.SchoolDungeonStageHistoryDB = historyDb.ToMap(_mapper);
         if (request.Summary?.EndType == BattleEndType.Clear)
@@ -80,6 +80,8 @@ public class SchoolDungeonHandler : ProtocolHandlerBase
             await db.SaveChangesAsync();
         }
         response.LevelUpCharacterDBs = new();
+        response.FirstClearReward = firstClearReward;
+        response.ThreeStarReward = threeStarReward;
         response.ParcelResultDB = parcelResultDb;
 
         return response;

@@ -306,6 +306,7 @@ public class ContentSweepHandler : ProtocolHandlerBase
         var result = new List<ParcelResult>();
         foreach (var rewardExcel in rewardExcels)
         {
+            if (rewardExcel.RewardTag is RewardTag.FirstClear or RewardTag.ThreeStar) continue;
             if (!GenerateProbability(rewardExcel.RewardParcelProbability)) continue;
             result.Add(new ParcelResult(
                 rewardExcel.RewardParcelType,
