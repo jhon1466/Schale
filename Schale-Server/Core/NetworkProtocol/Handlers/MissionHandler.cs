@@ -527,6 +527,18 @@ public class MissionHandler : ProtocolHandlerBase
             response.MissionProgressDBs = updatedMetaMissions;
             await db.SaveChangesAsync();
         }
+        else if (category == MissionCategory.Weekly)
+        {
+            var updatedMetaMissions = _missionService.UpdateMissionProgress(
+                db,
+                account,
+                MissionCompleteConditionType.Reset_CompleteMission,
+                1
+            );
+            response.MissionProgressDBs = updatedMetaMissions;
+            if (updatedMetaMissions.Count > 0)
+                await db.SaveChangesAsync();
+        }
         else if (eventContentId > 0)
         {
             var updatedEventMeta = UpdateEventCompleteMissionMeta(db, account, eventContentId, [request.MissionUniqueId]);
@@ -637,23 +649,38 @@ public class MissionHandler : ProtocolHandlerBase
 
         response.AddedHistoryDBs = addedHistory;
 
-        // Count only the distinct rows that actually were Daily missions (with the All tab, the batch can span every category).
+        // Count only the distinct rows that actually were Daily/Weekly missions (with the All tab, the batch can span every category).
         var claimedDailyCount = distinctTargets.Count(p =>
             missionExcelById.TryGetValue(p.MissionUniqueId, out var excel)
             && excel.Category == MissionCategory.Daily);
+        var claimedWeeklyCount = distinctTargets.Count(p =>
+            missionExcelById.TryGetValue(p.MissionUniqueId, out var excel)
+            && excel.Category == MissionCategory.Weekly);
 
-        if (claimedDailyCount > 0)
+        if (claimedDailyCount > 0 || claimedWeeklyCount > 0)
         {
-            var updatedMetaMissions = _missionService.UpdateMissionProgress(
-                db,
-                account,
-                MissionCompleteConditionType.Reset_DailyMissionFulfill,
-                claimedDailyCount);
-            updatedMetaMissions.AddRange(_missionService.UpdateMissionProgress(
-                db,
-                account,
-                MissionCompleteConditionType.Reset_DayCompleteMission,
-                claimedDailyCount));
+            var updatedMetaMissions = new List<MissionProgressDB>();
+            if (claimedDailyCount > 0)
+            {
+                updatedMetaMissions.AddRange(_missionService.UpdateMissionProgress(
+                    db,
+                    account,
+                    MissionCompleteConditionType.Reset_DailyMissionFulfill,
+                    claimedDailyCount));
+                updatedMetaMissions.AddRange(_missionService.UpdateMissionProgress(
+                    db,
+                    account,
+                    MissionCompleteConditionType.Reset_DayCompleteMission,
+                    claimedDailyCount));
+            }
+            if (claimedWeeklyCount > 0)
+            {
+                updatedMetaMissions.AddRange(_missionService.UpdateMissionProgress(
+                    db,
+                    account,
+                    MissionCompleteConditionType.Reset_CompleteMission,
+                    claimedWeeklyCount));
+            }
 
             if (updatedMetaMissions.Count > 0)
                 response.MissionProgressDBs = updatedMetaMissions;

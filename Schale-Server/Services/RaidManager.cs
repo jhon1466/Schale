@@ -96,7 +96,7 @@ public class RaidManager
                 ReceiveRewardIds = targetSeason.SeasonRewardId,
                 PlayableHighestDifficulty = new Dictionary<string, Difficulty>()
                 {
-                    { targetSeason.OpenRaidBossGroup.FirstOrDefault(), Difficulty.Lunatic }
+                    { targetSeason.OpenRaidBossGroup.FirstOrDefault() ?? string.Empty, Difficulty.Normal }
                 },
                 SweepPointByRaidUniqueId = new Dictionary<long, long>(),
                 SeasonStartDate = serverTime.AddHours(-3),
@@ -110,12 +110,13 @@ public class RaidManager
                 ReceivedRankingRewardId = new(),
                 ReceiveLimitedRewardIds = new List<long>(),
                 CanReceiveRankingReward = false,
-                ClearDifficulty = new List<Difficulty>() { Difficulty.Lunatic },
+                ClearDifficulty = new List<Difficulty>(),
             };
             context.SingleRaidLobbyInfos.Add(raidLobby);
         }
         else
         {
+            var bossGroup = targetSeason.OpenRaidBossGroup.FirstOrDefault() ?? string.Empty;
             if (raidLobby.SeasonId != account.ContentInfo.RaidDataInfo.SeasonId)
             {
                 raidLobby.SeasonId = account.ContentInfo.RaidDataInfo.SeasonId;
@@ -129,11 +130,24 @@ public class RaidManager
                 raidLobby.ReceiveRewardIds = targetSeason.SeasonRewardId;
                 raidLobby.PlayableHighestDifficulty = new Dictionary<string, Difficulty>()
                 {
-                    { targetSeason.OpenRaidBossGroup.FirstOrDefault(), Difficulty.Lunatic }
+                    { bossGroup, Difficulty.Normal }
                 };
+                raidLobby.ClearDifficulty = new List<Difficulty>();
             }
             raidLobby.BestRankingPoint = account.ContentInfo.RaidDataInfo.BestRankingPoint;
             raidLobby.TotalRankingPoint = account.ContentInfo.RaidDataInfo.TotalRankingPoint;
+
+            // Self-heal accounts created before this fix that had Lunatic pre-unlocked with zero clears/points.
+            if (raidLobby.TotalRankingPoint == 0 && raidLobby.BestRankingPoint == 0 &&
+                (raidLobby.SweepPointByRaidUniqueId == null || raidLobby.SweepPointByRaidUniqueId.Count == 0) &&
+                raidLobby.ClearDifficulty is { Count: 1 } && raidLobby.ClearDifficulty[0] == Difficulty.Lunatic)
+            {
+                raidLobby.ClearDifficulty = new List<Difficulty>();
+                raidLobby.PlayableHighestDifficulty = new Dictionary<string, Difficulty>()
+                {
+                    { bossGroup, Difficulty.Normal }
+                };
+            }
         }
         await context.SaveChangesAsync();
         return raidLobby;
@@ -289,11 +303,27 @@ public class RaidManager
         raids.RaidState = RaidStatus.Clear;
         battles.IsClear = true;
 
+        var isCleared = raids != null && raids.RaidBossDBs.All(b => b.BossCurrentHP == 0);
+        if (isCleared && !raids!.IsPractice && raidStatus == RaidStatus.Clear)
+        {
+            raidLobby.ClearDifficulty ??= new List<Difficulty>();
+            if (!raidLobby.ClearDifficulty.Contains(raids.BossDifficulty))
+                raidLobby.ClearDifficulty.Add(raids.BossDifficulty);
+
+            var targetSeason = raidSeasonExcels.FirstOrDefault(x => x.SeasonId == account.ContentInfo.RaidDataInfo.SeasonId);
+            var bossGroup = targetSeason?.OpenRaidBossGroup.FirstOrDefault();
+            if (!string.IsNullOrEmpty(bossGroup))
+            {
+                raidLobby.PlayableHighestDifficulty ??= new Dictionary<string, Difficulty>();
+                var nextDiff = (Difficulty)Math.Min((int)raids.BossDifficulty + 1, (int)Difficulty.Lunatic);
+                if (!raidLobby.PlayableHighestDifficulty.TryGetValue(bossGroup, out var currentHighest) || nextDiff > currentHighest)
+                    raidLobby.PlayableHighestDifficulty[bossGroup] = nextDiff;
+            }
+        }
+
         if (raidSummary != null)
         {
-            raidSummary.BattleStatus =
-                raids != null && raids.RaidBossDBs.All(b => b.BossCurrentHP == 0) ?
-                BattleStatus.Win : BattleStatus.Lose;
+            raidSummary.BattleStatus = isCleared ? BattleStatus.Win : BattleStatus.Lose;
             raidSummary.Score = totalScore;
             context.RaidSummaries.Update(raidSummary);
         }
