@@ -11,6 +11,7 @@ namespace Schale.Controllers.Dev
 {
     [ApiController]
     [Route("dev")]
+    [Schale_Server.Controllers.AdminAuth(AndroidOnly = true)]
     public class ContentController : ControllerBase
     {
         private readonly IDbContextFactory<SchaleDataContext> contextFactory;

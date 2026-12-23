@@ -13,6 +13,7 @@ namespace Schale.Controllers.GM
 {
     [ApiController]
     [Route("/dev/api")]
+    [Schale_Server.Controllers.AdminAuth(AndroidOnly = true)]
     public class ArenaController : ControllerBase
     {
         private readonly IDbContextFactory<SchaleDataContext> contextFactory;

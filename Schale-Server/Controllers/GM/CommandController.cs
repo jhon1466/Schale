@@ -7,6 +7,7 @@ namespace Schale.Controllers.GM
 {
     [ApiController]
     [Route("/dev/api")]
+    [Schale_Server.Controllers.AdminAuth(AndroidOnly = true)]
     public class CommandController : ControllerBase
     {
         private readonly WebService webService;
