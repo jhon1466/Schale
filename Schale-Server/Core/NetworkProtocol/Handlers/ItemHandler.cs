@@ -1,3 +1,4 @@
+using Schale_Server.Services;
 using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using BlueArchiveAPI.Services;
@@ -43,6 +44,13 @@ public class ItemHandler : ProtocolHandlerBase
         ItemListResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+
+        var staleTokens = RecruitTokenCleaner.RemoveStale(db, account, _excelService);
+        if (staleTokens > 0)
+        {
+            await db.SaveChangesAsync();
+            _logger.LogInformation("Removed {Count} bulk-granted token(s) of closed recruitments for account {AccountId}", staleTokens, account.ServerId);
+        }
 
         var items = db.GetAccountItems(account.ServerId).ToList();
         if (_excelService.IsTableComplete<ItemExcelT>())

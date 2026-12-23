@@ -1,6 +1,7 @@
 using BlueArchiveAPI.Services;
 using Microsoft.AspNetCore.Mvc;
 using Schale.FlatData;
+using Schale_Server.Services;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.PixelFormats;
@@ -9,20 +10,18 @@ using SixLabors.ImageSharp.Processing;
 namespace Schale_Server.Controllers;
 
 // Lobby & Gacha banner art for Management_BannerList.
-// Serves static files from Data/Banner first; for brand-new gacha banners whose art is not bundled yet,
-// automatically fetches the featured student's transparent portrait from SchaleDB, composes a clean
-// 612x288 Blue Archive-style rounded banner card, and caches it under Resources/Cache/Banner.
+// Serves the official art kept by BannerArtService; only while that is unpublished does it compose a card from the student portrait.
 [ApiController]
 public class BannerController : ControllerBase
 {
     private const int BannerWidth = 612;
     private const int BannerHeight = 288;
-    private const string CacheSuffix = "_v3";
 
-    private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(12) };
     private static readonly SemaphoreSlim _fetchLock = new(1, 1);
 
     private readonly ExcelTableService _excelService;
+    private readonly BannerArtService _artService;
     private readonly ILogger<BannerController> _logger;
 
     static BannerController()
@@ -30,8 +29,9 @@ public class BannerController : ControllerBase
         _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "SchaleServer/1.0");
     }
 
-    public BannerController(ExcelTableService excelService, ILogger<BannerController> logger)
+    public BannerController(ExcelTableService excelService, BannerArtService artService, ILogger<BannerController> logger)
     {
+        _artService = artService;
         _excelService = excelService;
         _logger = logger;
     }
@@ -40,92 +40,40 @@ public class BannerController : ControllerBase
     public async Task<IResult> Image(string path, CancellationToken ct)
     {
         var name = Path.GetFileNameWithoutExtension(path);
-        var dir = Path.Combine(AppContext.BaseDirectory, "Data", "Banner");
-        var cacheDir = Path.Combine(ResourceService.ResourceDir, "Cache", "Banner");
 
         // Strip trailing language suffix (e.g. Gacha_Banner_90050758_En -> Gacha_Banner_90050758)
         var cut = name.LastIndexOf('_');
         var baseName = cut > 0 && name.Length - cut <= 4 ? name[..cut] : name;
 
-        string? candidate = FindExistingFile(dir, name, baseName)
-            ?? FindExistingFile(cacheDir, baseName + CacheSuffix, baseName + CacheSuffix);
+        var file = BannerArtService.FindLocal(name) ?? await _artService.GetOfficialAsync(baseName, ct);
 
-        // If Gacha_Recruit_{id}.png is not bundled separately, try Gacha_Banner_{id}.png before auto-composing
-        if (candidate == null && baseName.StartsWith("Gacha_Recruit_", StringComparison.OrdinalIgnoreCase))
-        {
-            var altBase = "Gacha_Banner_" + baseName["Gacha_Recruit_".Length..];
-            candidate = FindExistingFile(dir, altBase, altBase)
-                ?? FindExistingFile(cacheDir, altBase + CacheSuffix, altBase + CacheSuffix);
-        }
+        // Official art not published yet: a neutral card of the right student, never another banner's picture.
+        if (file == null && baseName.StartsWith("Gacha_", StringComparison.OrdinalIgnoreCase)
+            && long.TryParse(baseName[(baseName.LastIndexOf('_') + 1)..], out var recruitId))
+            file = await TryComposeGachaBannerAsync(recruitId, ct);
 
-        // Automatically fetch & compose a 612x288 card for new Gacha_Banner_{recruitId} / Gacha_Recruit_{recruitId} banners
-        if (candidate == null &&
-            (baseName.StartsWith("Gacha_Banner_", StringComparison.OrdinalIgnoreCase)
-             || baseName.StartsWith("Gacha_Recruit_", StringComparison.OrdinalIgnoreCase)))
-        {
-            var idPart = baseName.StartsWith("Gacha_Recruit_", StringComparison.OrdinalIgnoreCase)
-                ? baseName["Gacha_Recruit_".Length..]
-                : baseName["Gacha_Banner_".Length..];
-            if (long.TryParse(idPart, out var recruitId))
-            {
-                candidate = await TryFetchAndCacheGachaBannerAsync(recruitId, $"Gacha_Banner_{recruitId}{CacheSuffix}", cacheDir, ct);
-            }
-        }
+        if (file == null && baseName.Equals("koyuki", StringComparison.OrdinalIgnoreCase))
+            file = Path.Combine(AppContext.BaseDirectory, "Data", "Koyuki", "koyuki.png");
 
-        if (candidate == null && Directory.Exists(dir))
-        {
-            var prefix = name.StartsWith("Gacha_Banner_", StringComparison.OrdinalIgnoreCase)
-                ? "Gacha_Banner_*.png"
-                : name.StartsWith("Event_Banner_", StringComparison.OrdinalIgnoreCase)
-                    ? "Event_Banner_*.png"
-                    : null;
-
-            if (prefix != null)
-            {
-                candidate = Directory.GetFiles(dir, prefix)
-                    .OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
-                    .FirstOrDefault();
-            }
-        }
-
-        var bannerFallback = Path.Combine(dir, "Event_Banner_854.png");
-        var koyukiFallback = Path.Combine(AppContext.BaseDirectory, "Data", "Koyuki", "koyuki.png");
-
-        var file = candidate ?? (System.IO.File.Exists(bannerFallback) ? bannerFallback : koyukiFallback);
-        if (!System.IO.File.Exists(file))
+        if (file == null || !System.IO.File.Exists(file))
             return Results.NotFound();
 
         return Results.Bytes(await System.IO.File.ReadAllBytesAsync(file, ct), "image/png");
     }
 
-    private static string? FindExistingFile(string directory, string name, string baseName)
-    {
-        if (!Directory.Exists(directory))
-            return null;
-
-        var exact = Path.Combine(directory, name + ".png");
-        if (System.IO.File.Exists(exact))
-            return exact;
-
-        var trimmed = Path.Combine(directory, baseName + ".png");
-        if (System.IO.File.Exists(trimmed))
-            return trimmed;
-
-        return null;
-    }
-
-    private async Task<string?> TryFetchAndCacheGachaBannerAsync(long recruitId, string cacheBaseName, string cacheDir, CancellationToken ct)
+    private async Task<string?> TryComposeGachaBannerAsync(long recruitId, CancellationToken ct)
     {
         if (Environment.GetEnvironmentVariable("SCHALE_OFFLINE_MODE") == "1")
             return null;
 
         var recruits = _excelService.GetTable<ShopRecruitExcelT>();
-        var recruit = recruits.FirstOrDefault(r => r.Id == recruitId || r.LinkedRobbyBannerId == recruitId);
+        var recruit = recruits.FirstOrDefault(r => r.Id == recruitId);
         var charId = recruit?.InfoCharacterId?.FirstOrDefault(id => id > 0) ?? 0;
         if (charId <= 0)
             return null;
 
-        var outPath = Path.Combine(cacheDir, cacheBaseName + ".png");
+        var cacheDir = Path.Combine(ResourceService.ResourceDir, "Cache", "Banner");
+        var outPath = Path.Combine(cacheDir, $"Gacha_Banner_{recruitId}_card.png");
         if (System.IO.File.Exists(outPath))
             return outPath;
 

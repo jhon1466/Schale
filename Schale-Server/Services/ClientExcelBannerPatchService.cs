@@ -70,7 +70,7 @@ namespace Schale_Server.Services
             Directory.CreateDirectory(dir);
 
             var versionMarker = Path.Combine(dir, "version.txt");
-            var versionId = (Config.Instance.ServerConfiguration.VersionId ?? string.Empty) + ":v2";
+            var versionId = (Config.Instance.ServerConfiguration.VersionId ?? string.Empty) + ":v4";
             var needsRefresh = !File.Exists(target)
                 || !File.Exists(versionMarker)
                 || File.ReadAllText(versionMarker) != versionId;
@@ -171,6 +171,9 @@ namespace Schale_Server.Services
                 if (!p.Protected && string.IsNullOrEmpty(p.Art))
                     originallyEmpty.Add(id);
             }
+
+            // TicketGacha rows that share art are left alone: the client pairs the paid and free variants itself
+            // (UIGacha.CheckDuplicateThreeStarTab) and shows both when half of a pair is missing.
 
             // Only touch non-protected banners that can still be displayed (no end date / future / unparseable).
             var targets = rows

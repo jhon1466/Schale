@@ -281,6 +281,8 @@ namespace Schale.GameMasters
                 .Select(s => s.DirectPayInvisibleTokenId)
                 .ToHashSet();
 
+            var closedTokens = Schale_Server.Services.RecruitTokenCleaner.ClosedTokens(shopRecruitExcel, now, account.CreateDate);
+
             // Time-limited items (ExpirationDateTime) and recruitment coins trigger "An item is expiring" popups,
             // so they are skipped unless they are currently active special/select recruitment tickets.
             bool IsActiveSpecialTicket(ItemExcelT x)
@@ -291,6 +293,9 @@ namespace Schale.GameMasters
                 if (!string.IsNullOrWhiteSpace(x.ExpirationDateTime) &&
                     DateTime.TryParse(x.ExpirationDateTime, out var exp) &&
                     exp <= now)
+                    return false;
+
+                if (closedTokens.Contains(x.Id))
                     return false;
 
                 return activeBannerTicketIds.Contains(x.Id) || x.GachaTicket is
@@ -308,6 +313,7 @@ namespace Schale.GameMasters
 
             bool Expires(ItemExcelT x) =>
                 x.ItemCategory == ItemCategory.RecruitCoin ||
+                closedTokens.Contains(x.Id) ||
                 (!string.IsNullOrWhiteSpace(x.ExpirationDateTime) && !IsActiveSpecialTicket(x));
             static long BulkCount(ItemExcelT x) => x.StackableMax - 100 <= 0 ? 1 : (long)Math.Floor((double)x.StackableMax / 2);
 

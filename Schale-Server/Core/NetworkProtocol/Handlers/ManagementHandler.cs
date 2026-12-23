@@ -41,8 +41,9 @@ public class ManagementHandler : ProtocolHandlerBase
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
         var server = Config.Instance.ServerConfiguration;
-        // Versioned prefix so clients drop any previously cached fallback banner images in LocalLow/Banner.
-        var bannerUrl = $"{Config.ClientBaseUrl()}/banner/v4/";
+        // The segment changes with the art so clients drop placeholders cached in LocalLow/Banner.
+        string BannerUrl(string name) => $"{Config.ClientBaseUrl()}/banner/{BannerArtService.UrlSegment(name, DateTime.Now)}/";
+        var bannerUrl = $"{Config.ClientBaseUrl()}/banner/v6/";
         var banners = new List<BannerDB>();
         long nextOrder = 1;
 
@@ -100,7 +101,8 @@ public class ManagementHandler : ProtocolHandlerBase
         {
             var forced = EventScheduleService.Enabled.Contains(ev.EventContentId);
             var start = TryParseEventDate(ev.BeforehandExposedTime) ?? TryParseEventDate(ev.EventContentOpenTime);
-            var end = TryParseEventDate(ev.ExtensionTime) ?? TryParseEventDate(ev.EventContentCloseTime);
+            // ExtensionTime only keeps the reward shop open; the lobby stops advertising the event when it closes.
+            var end = TryParseEventDate(ev.EventContentCloseTime) ?? TryParseEventDate(ev.ExtensionTime);
 
             if (!forced)
             {
@@ -113,7 +115,7 @@ public class ManagementHandler : ProtocolHandlerBase
                 BannerOrder = nextOrder++,
                 StartDate = forced ? now.AddDays(-1) : start!.Value,
                 EndDate = forced ? now.AddDays(30) : end!.Value,
-                Url = bannerUrl,
+                Url = BannerUrl($"Event_Banner_{ev.EventContentId}"),
                 FileName = $"Event_Banner_{ev.EventContentId}.png",
                 LinkedLobbyBannerId = (int)ev.EventContentId,
                 BannerType = ev.EventContentType,
@@ -154,7 +156,7 @@ public class ManagementHandler : ProtocolHandlerBase
                     BannerOrder = nextOrder++,
                     StartDate = start.Value,
                     EndDate = end.Value,
-                    Url = bannerUrl,
+                    Url = BannerUrl($"Gacha_Banner_{recruit.Id}"),
                     FileName = fileName,
                     LinkedLobbyBannerId = linkedId,
                     BannerType = EventContentType.Gacha,
@@ -169,7 +171,7 @@ public class ManagementHandler : ProtocolHandlerBase
                     BannerOrder = nextGachaOrder++,
                     StartDate = start.Value,
                     EndDate = end.Value,
-                    Url = bannerUrl,
+                    Url = BannerUrl($"Gacha_Recruit_{recruit.Id}"),
                     FileName = $"Gacha_Recruit_{recruit.Id}.png",
                     LinkedLobbyBannerId = linkedId,
                     BannerType = EventContentType.Gacha,

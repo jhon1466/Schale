@@ -11,6 +11,18 @@ namespace Schale.GameMasters
 {
     public class ContentGM
     {
+        // Future seasons are announced in the tables before their stages exist. Those cannot be played, so the lists leave them
+        // out until a client update brings the stages; any other missing detail is just left blank.
+        private static string LastPart(string? path) => path?.Split('/').Last() ?? "";
+        private static string DatePart(string? date) => date?.Split(' ')[0] ?? "";
+
+        // The Insane boss decides the attack type; bosses without one use their hardest available stage.
+        private static CharacterExcelT? AttackBoss<T>(IEnumerable<T> stages, Func<T, Difficulty> difficulty, Func<T, long> characterId, List<CharacterExcelT> characters)
+        {
+            var ordered = stages.OrderByDescending(x => difficulty(x) == Difficulty.Insane).ThenByDescending(difficulty).ToList();
+            return ordered.Count == 0 ? null : characters.Find(c => c.Id == characterId(ordered[0]));
+        }
+
         public static List<GrandAssaultDataWeb> GenGrandAssaultData(ExcelTableService excelTableService)
         {
             var characterList = excelTableService.GetTable<CharacterExcelT>();
@@ -20,35 +32,27 @@ namespace Schale.GameMasters
 
             var normalStages = raidStageList.Where(rs => rs.Difficulty == Difficulty.Normal).ToList();
 
-            var grandAssault = raidSeasonData.Select(raid =>
+            var grandAssault = raidSeasonData.Where(raid => normalStages.Any(rs => rs.RaidBossGroup == raid.OpenRaidBossGroup01)).Select(raid =>
             {
-                var bg1 = raid.OpenRaidBossGroup01;
-                var bg2 = raid.OpenRaidBossGroup02;
-                var bg3 = raid.OpenRaidBossGroup03;
+                var bg1 = raid.OpenRaidBossGroup01 ?? "";
 
                 var raidStageNormal = normalStages.Find(rs => rs.RaidBossGroup == bg1);
-                var raidCharacterForArmor = characterList.Find(c => c.Id == raidStageNormal.RaidCharacterId);
-                var ground = groundList.Find(g => g.Id == raidStageNormal.GroundId);
-
-                var raidStageInsane = raidStageList.Find(rs => rs.RaidBossGroup == bg1 && rs.Difficulty == Difficulty.Insane);
-                var raidCharacterForAttack = characterList.Find(c => c.Id == raidStageInsane.RaidCharacterId);
+                var ground = groundList.Find(g => g.Id == raidStageNormal?.GroundId);
+                var raidCharacterForAttack = AttackBoss(raidStageList.Where(rs => rs.RaidBossGroup == bg1), x => x.Difficulty, x => x.RaidCharacterId, characterList);
 
                 var bossName = bg1.Contains('_') ? bg1.Substring(0, bg1.IndexOf('_')) : bg1;
-
-                var a1 = bg1.Substring(bg1.LastIndexOf('_') + 1);
-                var a2 = bg2.Substring(bg2.LastIndexOf('_') + 1);
-                var a3 = bg3.Substring(bg3.LastIndexOf('_') + 1);
 
                 return new GrandAssaultDataWeb
                 {
                     SeasonId = raid.SeasonId,
                     BossName = bossName,
-                    Date = raid.SeasonStartData.Split(' ')[0],
-                    PortraitPath = raidStageNormal.PortraitPath.Split('/').Last(),
-                    BGPath = raidStageNormal.BGPath.Split('/').Last(),
-                    GroundType = ground.StageTopography.ToString(),
-                    AttackType = raidCharacterForAttack.BulletType.ToString(),
-                    ArmorTypes = new List<string> { a1, a2, a3 },
+                    Date = DatePart(raid.SeasonStartData),
+                    PortraitPath = LastPart(raidStageNormal?.PortraitPath),
+                    BGPath = LastPart(raidStageNormal?.BGPath),
+                    GroundType = ground?.StageTopography.ToString() ?? "",
+                    AttackType = raidCharacterForAttack?.BulletType.ToString() ?? "",
+                    ArmorTypes = new[] { bg1, raid.OpenRaidBossGroup02, raid.OpenRaidBossGroup03 }
+                        .Where(g => !string.IsNullOrEmpty(g)).Select(g => g![(g!.LastIndexOf('_') + 1)..]).ToList(),
                 };
             }).ToList();
 
@@ -61,16 +65,16 @@ namespace Schale.GameMasters
 
             var result = timeAttackDungeonData.Select(dungeon =>
             {
-                var lastGeasId = dungeon.DifficultyGeas.Last();
+                var lastGeasId = dungeon.DifficultyGeas?.LastOrDefault() ?? 0;
                 var geasEntry = geasExcel.Find(g => g.Id == lastGeasId);
 
                 return new TADDataWeb
                 {
                     Id = dungeon.Id,
-                    Date = dungeon.StartDate.Split(' ')[0],
-                    DungeonType = geasEntry.TimeAttackDungeonType.ToString(),
-                    GeasIconPaths = geasEntry.GeasIconPath
-                                    .Select(path => path.Split('/').Last().ToLower())
+                    Date = DatePart(dungeon.StartDate),
+                    DungeonType = geasEntry?.TimeAttackDungeonType.ToString() ?? "",
+                    GeasIconPaths = (geasEntry?.GeasIconPath ?? [])
+                                    .Select(path => LastPart(path).ToLower())
                                     .ToList()
                 };
             }).ToList();
@@ -84,25 +88,26 @@ namespace Schale.GameMasters
             var multiFloorStageData = excelTableService.GetTable<MultiFloorRaidStageExcelT>();
             var groundList = excelTableService.GetTable<GroundExcelT>();
 
-            var result = multiFloorRaidData.Select(raid =>
+            var result = multiFloorRaidData.Where(raid => multiFloorStageData.Any(rs => rs.BossGroupId == raid.OpenRaidBossGroupId)).Select(raid =>
             {
-                var bossGroupId = raid.OpenRaidBossGroupId;
+                var bossGroupId = raid.OpenRaidBossGroupId ?? "";
                 var bossName = bossGroupId.Contains('_')
                                 ? bossGroupId.Substring(0, bossGroupId.IndexOf('_'))
                                 : bossGroupId;
 
-                var raidStage = multiFloorStageData.Find(rs => rs.BossGroupId == bossGroupId && rs.Difficulty == 120);
-                var raidCharacter = characterList.Find(c => c.Id == raidStage.RaidCharacterId);
-                var ground = groundList.Find(g => g.Id == raidStage.GroundId);
+                var raidStage = multiFloorStageData.Where(rs => rs.BossGroupId == bossGroupId)
+                    .OrderByDescending(rs => rs.Difficulty == 120).ThenByDescending(rs => rs.Difficulty).FirstOrDefault();
+                var raidCharacter = characterList.Find(c => c.Id == raidStage?.RaidCharacterId);
+                var ground = groundList.Find(g => g.Id == raidStage?.GroundId);
 
                 return new MultiFloorDataWeb
                 {
                     SeasonId = raid.SeasonId,
                     BossName = bossName,
-                    Date = raid.SeasonStartDate.Split(' ')[0],
-                    GroundType = ground.StageTopography.ToString(),
-                    AttackType = raidCharacter.BulletType.ToString(),
-                    ArmorType = raidCharacter.ArmorType.ToString(),
+                    Date = DatePart(raid.SeasonStartDate),
+                    GroundType = ground?.StageTopography.ToString() ?? "",
+                    AttackType = raidCharacter?.BulletType.ToString() ?? "",
+                    ArmorType = raidCharacter?.ArmorType.ToString() ?? "",
                 };
             }).ToList();
 
@@ -117,28 +122,25 @@ namespace Schale.GameMasters
             var groundList = excelTableService.GetTable<GroundExcelT>();
             var stage = raidStageList.Where(rs => rs.Difficulty == Difficulty.Normal).ToList();
 
-            var totalAssault = raidSeasonData.Select(raid =>
+            var totalAssault = raidSeasonData.Where(raid => stage.Any(rs => rs.RaidBossGroup == raid.OpenRaidBossGroup?.FirstOrDefault())).Select(raid =>
             {
-                var bossGroup = raid.OpenRaidBossGroup.First();
+                var bossGroup = raid.OpenRaidBossGroup?.FirstOrDefault() ?? "";
                 var raidStage = stage.Find(rs => rs.RaidBossGroup == bossGroup);
-                var raidCharacter = characterList.Find(c => c.Id == raidStage.RaidCharacterId);
-                var ground = groundList.Find(g => g.Id == raidStage.GroundId);
+                var raidCharacter = characterList.Find(c => c.Id == raidStage?.RaidCharacterId);
+                var ground = groundList.Find(g => g.Id == raidStage?.GroundId);
 
-                var raidStageInsane = raidStageList.Find(rs => rs.RaidBossGroup == bossGroup && rs.Difficulty == Difficulty.Insane);
-                var raidCharacterForAttack = characterList.Find(c => c.Id == raidStageInsane.RaidCharacterId);
+                var raidCharacterForAttack = AttackBoss(raidStageList.Where(rs => rs.RaidBossGroup == bossGroup), x => x.Difficulty, x => x.RaidCharacterId, characterList);
 
                 return new TotalAssaultDataWeb
                 {
                     SeasonId = raid.SeasonId,
-                    BossName = raid.OpenRaidBossGroup.First() is var rawName && rawName.Contains('_')
-                                ? rawName[..rawName.LastIndexOf('_')]
-                                : rawName,
-                    Date = raid.SeasonStartData.Split(' ')[0],
-                    PortraitPath = raidStage.PortraitPath.Split('/').Last(),
-                    BGPath = raidStage.BGPath.Split('/').Last(),
-                    GroundType = ground.StageTopography.ToString(),
-                    AttackType = raidCharacterForAttack.BulletType.ToString(),
-                    ArmorType = raidCharacter.ArmorType.ToString(),
+                    BossName = bossGroup.Contains('_') ? bossGroup[..bossGroup.LastIndexOf('_')] : bossGroup,
+                    Date = DatePart(raid.SeasonStartData),
+                    PortraitPath = LastPart(raidStage?.PortraitPath),
+                    BGPath = LastPart(raidStage?.BGPath),
+                    GroundType = ground?.StageTopography.ToString() ?? "",
+                    AttackType = raidCharacterForAttack?.BulletType.ToString() ?? "",
+                    ArmorType = raidCharacter?.ArmorType.ToString() ?? "",
                 };
             }).ToList();
 

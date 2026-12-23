@@ -537,9 +537,16 @@ public class AccountHandler : ProtocolHandlerBase
             ScenarioGroupHistoryDBs = db.GetAccountScenarioGroupHistories(account.ServerId).ToMapList(_mapper)
         };
 
+        var limitedGachas = AccountLimitedGachaService.GetWindows(account, _excelService.GetTable<ShopRecruitExcelT>(), out var gachaWindowOpened);
+        if (gachaWindowOpened)
+        {
+            db.Entry(account).Property(x => x.ContentInfo).IsModified = true;
+            await db.SaveChangesAsync();
+        }
         response.ShopGachaRecruitListResponse = new ShopGachaRecruitListResponse
         {
-            ShopFreeRecruitHistoryDBs = []
+            ShopFreeRecruitHistoryDBs = [],
+            AccountLimitedGachaDBs = limitedGachas
         };
         response.ShopRecruitMileageHistoryDBs = (account.ContentInfo.RecruitMileageCounts ?? [])
             .Select(kvp => new ShopRecruitMileageHistoryDB

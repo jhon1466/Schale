@@ -28,6 +28,9 @@ namespace Schale.Data.GameModel
         public List<FieldSnapshot> FieldSeasons { get; set; } = [];
         public Dictionary<long, Dictionary<long, long>> PickupSelections { get; set; } = [];
         public Dictionary<long, long> RecruitMileageCounts { get; set; } = [];
+
+        // ShopRecruit id -> when this account's own window for it opened
+        public Dictionary<long, DateTime>? AccountLimitedGachaStarts { get; set; } = [];
         public Dictionary<long, StreakRecordProgress> StreakRecords { get; set; } = [];
         public Dictionary<long, SeasonRecordProgress> SeasonRecords { get; set; } = [];
     }

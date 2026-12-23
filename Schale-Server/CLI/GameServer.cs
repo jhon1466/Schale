@@ -115,6 +115,8 @@ namespace Schale.CLI
 
                 // Always keep Resources/Patched/ExcelDB.db (for Android) and local Steam ExcelDB.db banners up to date.
                 builder.Services.AddHostedService<ClientExcelBannerPatchService>();
+                builder.Services.AddSingleton<BannerArtService>();
+                builder.Services.AddHostedService(sp => sp.GetRequiredService<BannerArtService>());
 
                 // These rewrite files of a local Steam install. An Android client is patched offline instead (see ANDROID.md).
                 if (Config.Instance.ServerConfiguration.IsAndroidClient)

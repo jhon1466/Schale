@@ -59,13 +59,29 @@ public class ShopHandler : ProtocolHandlerBase
 
         var ownedItems = db.Items.Where(x => x.AccountServerId == account.ServerId && x.StackCount > 0).Select(x => x.UniqueId).ToHashSet();
         response.ShopRecruits = GetActiveRecruitBanners(_excelService, account.GameSettings.ServerDateTime(), ownedItems);
+        response.AccountLimitedGachaDBs = AccountLimitedGachaService.GetWindows(account, _excelService.GetTable<ShopRecruitExcelT>(), out var windowOpened);
+        if (windowOpened)
+        {
+            db.Entry(account).Property(x => x.ContentInfo).IsModified = true;
+            await db.SaveChangesAsync();
+        }
 
         return response;
     }
 
     public static List<ShopRecruitDB> GetActiveRecruitBanners(ExcelTableService excelService, DateTime now, ISet<long>? ownedItemIds = null)
+        => GetActiveRecruitBanners(
+            excelService.GetTable<ShopRecruitExcelT>(),
+            excelService.GetTable<GoodsExcelT>(),
+            now,
+            ownedItemIds);
+
+    internal static List<ShopRecruitDB> GetActiveRecruitBanners(
+        IReadOnlyList<ShopRecruitExcelT>? recruits,
+        IReadOnlyList<GoodsExcelT>? goodsList,
+        DateTime now,
+        ISet<long>? ownedItemIds = null)
     {
-        var recruits = excelService.GetTable<ShopRecruitExcelT>();
         if (recruits == null || recruits.Count == 0)
             return new List<ShopRecruitDB>();
 
@@ -112,7 +128,7 @@ public class ShopHandler : ProtocolHandlerBase
         // 3. Active Ticket gacha banners (avoid flooding with expired historical ticket banners)
         // Like official, a ticket banner (Start Dash, Selective, Precision...) only shows while the account holds its ticket;
         // they share key art, so listing every open one shows a column of identical banners.
-        var goods = excelService.GetTable<GoodsExcelT>().ToDictionary(g => g.Id);
+        var goods = (goodsList ?? []).ToDictionary(g => g.Id);
         bool HasTicket(ShopRecruitExcelT r)
         {
             if (ownedItemIds == null) return true;
@@ -126,7 +142,11 @@ public class ShopHandler : ProtocolHandlerBase
                 .ToList();
             return ticketIds.Count == 0 || ticketIds.Any(ownedItemIds.Contains);
         }
-        var activeTickets = recruits.Where(r => r.CategoryType == ShopCategoryType.TicketGacha && IsActivePeriod(r, now) && HasTicket(r)).ToList();
+        var activeTickets = recruits
+            .Where(r => r.CategoryType == ShopCategoryType.TicketGacha && IsActivePeriod(r, now) && HasTicket(r))
+            .OrderBy(r => r.DisplayOrder)
+            .ThenBy(r => r.Id)
+            .ToList();
         selected.AddRange(activeTickets);
 
         return selected.DistinctBy(b => b.Id).Select(ToBannerDB).ToList();

@@ -2295,6 +2295,13 @@ namespace Schale.MX.GameLogic.DBModel
         public DateTime UpdateDate { get; set; }
     }
 
+    public class AccountLimitedGachaDB
+    {
+        public long Id { get; set; }
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+    }
+
     public class SkipHistoryDB
     {
         public int Prologue { get; set; }
