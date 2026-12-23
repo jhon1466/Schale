@@ -8,6 +8,8 @@ interface TouchPair {
   touchM?: string;
 }
 
+const FRAME_MS = 1000 / 30;
+
 export function AronaSpine(props: { class?: string; onInteract?: () => void }) {
   let host!: HTMLDivElement;
   const [failed, setFailed] = createSignal(false);
@@ -20,21 +22,31 @@ export function AronaSpine(props: { class?: string; onInteract?: () => void }) {
   let resizeTimer: number | undefined;
 
   onMount(() => {
+    // SpinePlayer redraws on every monitor refresh, even while paused, so its loop is replaced by one that is capped and really stops.
+    let drawNow: (() => void) | undefined;
+    let raf = 0;
+    let last = 0;
+    let focused = true;
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      if (now - last < FRAME_MS - 2) return;
+      last = now;
+      drawNow?.();
+    };
+    const pause = () => { cancelAnimationFrame(raf); raf = 0; };
+    const play = () => { if (!raf && focused && !document.hidden) raf = requestAnimationFrame(tick); };
     const onResize = () => {
-      if (!player) return;
-      player.pause();
+      pause();
       window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => {
-        if (!document.hidden) player?.play();
-      }, 150);
+      resizeTimer = window.setTimeout(play, 150);
     };
-    const onVis = () => {
-      if (!player) return;
-      if (document.hidden) player.pause();
-      else player.play();
-    };
+    const onVis = () => (document.hidden ? pause() : play());
+    const onBlur = () => { focused = false; pause(); };
+    const onFocus = () => { focused = true; play(); };
     window.addEventListener('resize', onResize, { passive: true });
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
 
     try {
       player = new SpinePlayer(host, {
@@ -84,14 +96,22 @@ export function AronaSpine(props: { class?: string; onInteract?: () => void }) {
         },
         error: () => setFailed(true),
       });
+      const loop = player as unknown as { drawFrame: (requestNext?: boolean) => void };
+      const draw = loop.drawFrame.bind(player);
+      drawNow = () => draw(false);
+      loop.drawFrame = () => {};
+      play();
     } catch {
       setFailed(true);
     }
 
     onCleanup(() => {
+      pause();
       window.clearTimeout(resizeTimer);
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
       player?.dispose();
     });
   });

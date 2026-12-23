@@ -141,6 +141,9 @@ pub struct Manager {
     busy: AtomicBool,
     started_at: Mutex<Option<Instant>>,
     last_update: Mutex<UpdateInfo>,
+    tools: Mutex<Option<(Instant, Tools)>>,
+    /// Start/stop/restart run off the window thread, so they need to queue up behind each other explicitly.
+    lifecycle: Mutex<()>,
 }
 
 impl Default for Manager {
@@ -152,6 +155,8 @@ impl Default for Manager {
             busy: AtomicBool::new(false),
             started_at: Mutex::new(None),
             last_update: Mutex::new(UpdateInfo::default()),
+            tools: Mutex::new(None),
+            lifecycle: Mutex::new(()),
         }
     }
 }
@@ -1088,7 +1093,7 @@ pub struct StatusInfo {
     pub update: UpdateInfo,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Tools {
     pub git: bool,
@@ -1100,8 +1105,37 @@ fn has_tool(name: &str, arg: &str) -> bool {
     hidden(Command::new(name).arg(arg)).output().map(|o| o.status.success()).unwrap_or(false)
 }
 
+/// Probing the tools launches four processes (mitmdump alone takes about a second), so the answer is kept for a while.
+fn installed_tools(state: &Manager) -> Tools {
+    let mut cache = state.tools.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, tools)) = cache.as_ref() {
+        let complete = tools.git && tools.dotnet && tools.mitmproxy;
+        if at.elapsed() < Duration::from_secs(if complete { 600 } else { 30 }) {
+            return tools.clone();
+        }
+    }
+    let tools = Tools {
+        git: find_git().is_some(),
+        dotnet: has_dotnet10_sdk(),
+        mitmproxy: find_mitmdump().is_some(),
+    };
+    *cache = Some((Instant::now(), tools.clone()));
+    tools
+}
+
+/// Synchronous commands run on the window's own thread and freeze it (moving, resizing, scrolling) until they return.
+/// Anything that launches processes, touches the network or sleeps must go through here.
+async fn off_window_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-pub fn manager_status(app: AppHandle, state: State<Manager>) -> StatusInfo {
+pub async fn manager_status(app: AppHandle) -> Result<StatusInfo, String> {
+    off_window_thread(move || status_internal(&app)).await
+}
+
+fn status_internal(app: &AppHandle) -> StatusInfo {
+    let state = app.state::<Manager>();
     let s = load_settings();
     let running = server_running(&state, &s);
     StatusInfo {
@@ -1114,11 +1148,7 @@ pub fn manager_status(app: AppHandle, state: State<Manager>) -> StatusInfo {
         source_dir: source_dir(&s).to_string_lossy().into(),
         local_commit: local_commit(),
         game_found: Path::new(&s.game_dir).join("BlueArchive.exe").is_file(),
-        tools: Tools {
-            git: find_git().is_some(),
-            dotnet: has_dotnet10_sdk(),
-            mitmproxy: find_mitmdump().is_some(),
-        },
+        tools: installed_tools(&state),
         update: state.last_update.lock().map(|u| u.clone()).unwrap_or_default(),
         settings: s,
     }
@@ -1144,22 +1174,37 @@ pub async fn manager_update(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn manager_start(app: AppHandle) -> Result<String, String> {
-    start_internal(&app)
+pub async fn manager_start(app: AppHandle) -> Result<String, String> {
+    off_window_thread(move || {
+        let state = app.state::<Manager>();
+        let _queue = state.lifecycle.lock();
+        start_internal(&app)
+    })
+    .await?
 }
 
 #[tauri::command]
-pub fn manager_stop(state: State<Manager>) -> String {
-    stop_internal(&state);
-    push_log(&state.logs, "[gm-tools] Servidor detenido.".into());
-    "Servidor detenido.".into()
+pub async fn manager_stop(app: AppHandle) -> Result<String, String> {
+    off_window_thread(move || {
+        let state = app.state::<Manager>();
+        let _queue = state.lifecycle.lock();
+        stop_internal(&state);
+        push_log(&state.logs, "[gm-tools] Servidor detenido.".into());
+        "Servidor detenido.".into()
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn manager_restart(app: AppHandle) -> Result<String, String> {
-    stop_internal(&app.state::<Manager>());
-    std::thread::sleep(Duration::from_millis(700));
-    start_internal(&app)
+pub async fn manager_restart(app: AppHandle) -> Result<String, String> {
+    off_window_thread(move || {
+        let state = app.state::<Manager>();
+        let _queue = state.lifecycle.lock();
+        stop_internal(&state);
+        std::thread::sleep(Duration::from_millis(700));
+        start_internal(&app)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -1224,7 +1269,11 @@ pub fn manager_open(which: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn manager_play() -> Result<(), String> {
+pub async fn manager_play() -> Result<(), String> {
+    off_window_thread(play_internal).await?
+}
+
+fn play_internal() -> Result<(), String> {
     let s = load_settings();
     let exe = Path::new(&s.game_dir).join("BlueArchive.exe");
     if !exe.is_file() {

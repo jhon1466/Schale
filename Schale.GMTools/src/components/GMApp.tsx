@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import ServerPanel from './ServerPanel';
 import { QuickActions, StudentsPanel, runCommand } from './AdminTools';
 import { AronaSpine } from './AronaSpine';
+import { AronaSprite } from './AronaSprite';
 import { api, call, get, short, uptime, type Progress, type Status, type UpdateInfo } from '../lib/api';
 import { currentLang, fmt, setLang, tr, type Lang } from '../lib/i18n';
 
@@ -52,24 +53,53 @@ export default function GMApp() {
   }
 
   async function refresh() {
-    try { setStatus(await call<Status>('manager_status')); } catch { /* ignore */ }
+    try {
+      const next = await call<Status>('manager_status');
+      // Every poll brings fresh objects; keeping the ones that did not change stops the commit list and forms from being rebuilt.
+      setStatus((prev) => {
+        if (!prev) return next;
+        const same = <T,>(a: T, b: T) => (JSON.stringify(a) === JSON.stringify(b) ? a : b);
+        return same(prev, { ...next, update: same(prev.update, next.update), settings: same(prev.settings, next.settings), tools: same(prev.tools, next.tools) });
+      });
+    } catch { /* ignore */ }
+  }
+
+  let polling = false;
+  async function pollStatus() {
+    if (polling || document.hidden) return;
+    polling = true;
+    await refresh();
+    polling = false;
+  }
+
+  // The server can print dozens of lines per second; they reach the screen in batches.
+  let pendingLogs: string[] = [];
+  let logTimer: number | undefined;
+  function appendLog(line: string) {
+    pendingLogs.push(line);
+    logTimer ??= window.setTimeout(() => {
+      logTimer = undefined;
+      const batch = pendingLogs;
+      pendingLogs = [];
+      setLogs((l) => [...l, ...batch].slice(-800));
+    }, 250);
   }
 
   onMount(async () => {
     await refresh();
     setLogs(await call<string[]>('manager_logs').catch(() => []));
-    poll = window.setInterval(refresh, 3000);
-    unlisteners.push(await listen<string>('server-log', (e) => setLogs((l) => [...l.slice(-799), e.payload])));
+    poll = window.setInterval(pollStatus, 3000);
+    unlisteners.push(await listen<string>('server-log', (e) => appendLog(e.payload)));
     unlisteners.push(await listen<Progress>('manager-progress', (e) => {
       setProgress(e.payload);
-      if (e.payload.stage !== 'build' && e.payload.stage !== 'sync') setLogs((l) => [...l.slice(-799), `[gm-tools] ${e.payload.message}`]);
+      if (e.payload.stage !== 'build' && e.payload.stage !== 'sync') appendLog(`[gm-tools] ${e.payload.message}`);
       if (e.payload.stage === 'done') { notify(e.payload.message); void refresh(); }
       if (e.payload.stage === 'error') { notify(e.payload.message, true); void refresh(); }
     }));
     unlisteners.push(await listen<UpdateInfo>('update-info', () => void refresh()));
     unlisteners.push(await listen<string>('auto-update', (e) => notify(e.payload)));
   });
-  onCleanup(() => { clearInterval(poll); unlisteners.forEach((u) => u()); });
+  onCleanup(() => { clearInterval(poll); clearTimeout(logTimer); unlisteners.forEach((u) => u()); });
 
   return (
     <div class="app-shell flex h-screen w-screen overflow-hidden">
@@ -91,7 +121,7 @@ export default function GMApp() {
             </button>)}</For>
         </nav>
 
-        <div class="side-card mx-1 mt-7 p-3">
+        <div class="side-card mx-1 mt-3 shrink-0 p-3 lg:mt-7">
           <div class="flex items-center gap-2 text-[12px] font-bold text-white">
             <span class={`status-dot ${status()?.busy ? 'busy' : online() ? 'online' : ''}`}/>
             {status()?.busy ? tr().updating : online() ? tr().online : tr().stopped}
@@ -100,17 +130,15 @@ export default function GMApp() {
           <div class="mt-1 flex items-center gap-1.5 pl-4 text-[11px] text-[#9fb6d0]"><Fa icon="fa-solid fa-code-commit"/>{short(status()?.localCommit)}</div>
         </div>
 
-        <div class="relative mt-auto">
-          <img
-            src="/game-ui/Image_Char_Arona2.png"
-            alt="Arona"
-            onClick={() => {
+        <div class="mt-auto flex min-h-[52px] flex-1 flex-col justify-end">
+          <AronaSprite
+            class="max-h-[300px] min-h-0 flex-1"
+            onInteract={() => {
               const quotes = tr().aronaQuotes;
               notify(quotes[Math.floor(Math.random() * quotes.length)]);
             }}
-            class="mx-auto -mb-2 w-[124px] cursor-pointer transition-transform hover:scale-105 lg:w-[150px]"
           />
-          <button class="primary-button w-full" disabled={!status()?.gameFound} title={status()?.gameFound ? tr().openGame : tr().noGame}
+          <button class="primary-button w-full shrink-0" disabled={!status()?.gameFound} title={status()?.gameFound ? tr().openGame : tr().noGame}
             onClick={() => void call('manager_play').catch((e) => notify(String(e), true))}>
             <span class="flex items-center gap-2"><Fa icon="fa-solid fa-gamepad"/> {tr().play}</span>
           </button>
@@ -148,7 +176,7 @@ export default function GMApp() {
         <div class="flex-1 overflow-y-auto px-4 py-4 lg:px-8 lg:py-6">
           <Show when={tab() === 'server'}>
             <ServerPanel status={status()} progress={progress()} logs={logs()} notify={notify} refresh={refresh}
-              clearLogs={() => { setLogs([]); void call('manager_clear_logs'); }}/>
+              clearLogs={() => { pendingLogs = []; setLogs([]); void call('manager_clear_logs'); }}/>
           </Show>
           <Show when={tab() === 'overview'}><Overview status={status()} go={setTab}/></Show>
           <Show when={tab() === 'accounts'}><Accounts online={online()} notify={notify} uid={uid()} setUid={rememberUid}/></Show>
