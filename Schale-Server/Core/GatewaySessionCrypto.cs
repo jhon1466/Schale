@@ -17,9 +17,8 @@ namespace Schale_Server.Core
 
     public static class GatewaySessionCryptoBuilder
     {
-        private const int MaxAesSessions = 32;
-        private static readonly TimeSpan AesSessionTimeout = TimeSpan.FromMinutes(30);
-        private static readonly ConcurrentDictionary<string, StoredGatewayAesCrypto> AesSessions = new();
+        private const int MaxAesSessions = 256;
+        private static readonly GatewayAesSessionStore AesSessions = new(MaxAesSessions);
 
         // Persist the gateway AES sessions across server restarts. A restart wipes these in-memory sessions, and a client already in session-encrypted mode keeps resuming one the server no longer knows.
         // Its requests from 50001 onward then fail to decrypt and it hangs at "Unpacking game resources". Single-account offline server, so the session keys can live in a local file.
@@ -155,17 +154,8 @@ namespace Schale_Server.Core
             return Convert.ToBase64String(encrypted);
         }
 
-        public static IReadOnlyList<GatewayAesCrypto> GetAesCandidates()
-        {
-            PruneAesSessions();
-
-            return AesSessions.Values
-                .OrderByDescending(session => session.LastUsedUtc)
-                .Select(session => new GatewayAesCrypto(
-                    (byte[])session.Key.Clone(),
-                    (byte[])session.Iv.Clone()))
-                .ToList();
-        }
+        public static IReadOnlyList<GatewayAesCrypto> GetAesCandidates() =>
+            AesSessions.Snapshot().Select(session => new GatewayAesCrypto(session.Key, session.Iv)).ToList();
 
         public static void TouchAes(byte[] key, byte[] iv)
         {
@@ -174,54 +164,8 @@ namespace Schale_Server.Core
 
         private static void RememberAes(byte[] key, byte[] iv)
         {
-            if (key.Length is not (16 or 24 or 32) || iv.Length != 16)
-                return;
-
-            var id = GetAesSessionId(key, iv);
-            var now = DateTime.UtcNow;
-
-            AesSessions.AddOrUpdate(
-                id,
-                _ => new StoredGatewayAesCrypto
-                {
-                    Key = (byte[])key.Clone(),
-                    Iv = (byte[])iv.Clone(),
-                    LastUsedUtc = now
-                },
-                (_, session) =>
-                {
-                    session.LastUsedUtc = now;
-                    return session;
-                });
-
-            PruneAesSessions();
+            AesSessions.Remember(key, iv, DateTime.UtcNow);
             PersistSessions();
-        }
-
-        private static void PruneAesSessions()
-        {
-            var cutoff = DateTime.UtcNow - AesSessionTimeout;
-
-            foreach (var pair in AesSessions)
-            {
-                if (pair.Value.LastUsedUtc < cutoff)
-                    AesSessions.TryRemove(pair.Key, out _);
-            }
-
-            if (AesSessions.Count <= MaxAesSessions)
-                return;
-
-            foreach (var pair in AesSessions.OrderByDescending(pair => pair.Value.LastUsedUtc).Skip(MaxAesSessions))
-                AesSessions.TryRemove(pair.Key, out _);
-        }
-
-        private static string GetAesSessionId(byte[] key, byte[] iv)
-        {
-            var material = new byte[key.Length + iv.Length];
-            Buffer.BlockCopy(key, 0, material, 0, key.Length);
-            Buffer.BlockCopy(iv, 0, material, key.Length, iv.Length);
-
-            return Convert.ToHexString(SHA256.HashData(material));
         }
 
         private static string SignBase64(byte[] data)
@@ -310,26 +254,17 @@ namespace Schale_Server.Core
             return File.Exists(basePath) ? basePath : Path.GetFullPath(path);
         }
 
-        private sealed record PersistedGatewaySession(string Key, string Iv, long LastUsedTicks);
-
         private static void PersistSessions()
         {
             try
             {
                 lock (PersistLock)
                 {
-                    var snapshot = AesSessions.Values
-                        .Select(s => new PersistedGatewaySession(
-                            Convert.ToBase64String(s.Key),
-                            Convert.ToBase64String(s.Iv),
-                            s.LastUsedUtc.Ticks))
-                        .ToList();
-
                     var dir = Config.ConfigDirectory;
                     if (!Directory.Exists(dir))
                         Directory.CreateDirectory(dir);
 
-                    File.WriteAllText(PersistPath, System.Text.Json.JsonSerializer.Serialize(snapshot));
+                    File.WriteAllText(PersistPath, AesSessions.Serialize());
                 }
             }
             catch
@@ -342,53 +277,13 @@ namespace Schale_Server.Core
         {
             try
             {
-                if (!File.Exists(PersistPath))
-                    return;
-
-                var snapshot = System.Text.Json.JsonSerializer
-                    .Deserialize<List<PersistedGatewaySession>>(File.ReadAllText(PersistPath));
-                if (snapshot == null)
-                    return;
-
-                // Refresh LastUsedUtc to "now" so a reloaded session survives the post-restart resume window (the client resumes immediately on launch). Keep the newest MaxAesSessions.
-                var now = DateTime.UtcNow;
-                foreach (var entry in snapshot
-                    .OrderByDescending(e => e.LastUsedTicks)
-                    .Take(MaxAesSessions))
-                {
-                    byte[] key, iv;
-                    try
-                    {
-                        key = Convert.FromBase64String(entry.Key);
-                        iv = Convert.FromBase64String(entry.Iv);
-                    }
-                    catch
-                    {
-                        continue;
-                    }
-
-                    if (key.Length is not (16 or 24 or 32) || iv.Length != 16)
-                        continue;
-
-                    AesSessions[GetAesSessionId(key, iv)] = new StoredGatewayAesCrypto
-                    {
-                        Key = key,
-                        Iv = iv,
-                        LastUsedUtc = now
-                    };
-                }
+                if (File.Exists(PersistPath))
+                    AesSessions.Load(File.ReadAllText(PersistPath));
             }
             catch
             {
                 // Corrupt/missing persistence -> start empty.
             }
-        }
-
-        private sealed class StoredGatewayAesCrypto
-        {
-            public required byte[] Key { get; init; }
-            public required byte[] Iv { get; init; }
-            public DateTime LastUsedUtc { get; set; }
         }
     }
 }
