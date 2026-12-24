@@ -158,7 +158,7 @@ public class ConcentrateCampaignManager
             StrategyObjectHistory = new List<long>(),
             ActivatedHexaEventsAndConditions = BuildStartEventActivations(hexaData),
             HexaEventDelayedExecutions = new Dictionary<long, List<long>>(),
-            TileMapStates = HexaMapService.AddHexaTileList(hexaData),
+            TileMapStates = HexaMapService.AddHexaTileList(hexaData, stageExcel.StrategyEnvironment == StrategyEnvironment.MapFog),
             DisplayInfos = new List<HexaDisplayInfo>(),
             DeployedEchelonInfos = new List<HexaUnit>(),
             CreateTime = account.GameSettings.ServerDateTime(),
@@ -384,6 +384,12 @@ public class ConcentrateCampaignManager
             moveReq.DestPosition,
             stageSaveData.TileMapStates,
             stageSaveData.ActivatedHexaEventsAndConditions);
+        var sightRange = stageSaveData.EchelonInfos != null &&
+            stageSaveData.EchelonInfos.TryGetValue(moveReq.EchelonEntityId, out var movedUnit) &&
+            movedUnit.StrategySightRange > 0
+            ? movedUnit.StrategySightRange
+            : 1;
+        HexaMapService.RevealFogAround(hexaDataForMove, moveReq.DestPosition, sightRange, stageSaveData.TileMapStates);
 
         // Collect / activate strategy objects (gift boxes, stat buffs, heal tiles, beacons) located on the destination tile.
         if (stageSaveData.StrategyObjects is { Count: > 0 })
@@ -504,6 +510,7 @@ public class ConcentrateCampaignManager
                             break;
 
                         case StrategyObjectType.BeaconOneTime:
+                            HexaMapService.ClearAllFog(stageSaveData.TileMapStates);
                             stageSaveData.StrategyObjects.Remove(landed.EntityId);
                             stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
                             {
@@ -522,6 +529,7 @@ public class ConcentrateCampaignManager
                             break;
 
                         case StrategyObjectType.Observatory:
+                            HexaMapService.ClearAllFog(stageSaveData.TileMapStates);
                             stageSaveData.DisplayInfos.Add(new HexaDisplayInfo
                             {
                                 Type = HexaDisplayType.ClearFogOfWar,
@@ -771,11 +779,12 @@ public class ConcentrateCampaignManager
 
         if (existHistory != null)
         {
-            MergeExistHistoryWithNew(context, existHistory, historyDb, dateTime);
+            MergeExistHistoryWithNew(context, existHistory, historyDb, dateTime, isStageClear);
             historyDb = existHistory;
         }
         else
         {
+            historyDb.TodayPlayCount = isStageClear ? 1 : 0;
             context.CampaignStageHistories.Add(historyDb);
         }
 
@@ -1438,7 +1447,8 @@ public class ConcentrateCampaignManager
         SchaleDataContext context,
         CampaignStageHistoryDBServer existHistoryDb,
         CampaignStageHistoryDBServer newHistoryDb,
-        DateTime dateTime)
+        DateTime dateTime,
+        bool isStageClear)
     {
         existHistoryDb.Star1Flag = existHistoryDb.Star1Flag || newHistoryDb.Star1Flag;
         existHistoryDb.Star2Flag = existHistoryDb.Star2Flag || newHistoryDb.Star2Flag;
@@ -1455,7 +1465,8 @@ public class ConcentrateCampaignManager
         if (newHistoryDb.TacticClearCountWithRankSRecord > existHistoryDb.TacticClearCountWithRankSRecord)
             existHistoryDb.TacticClearCountWithRankSRecord = newHistoryDb.TacticClearCountWithRankSRecord;
 
-        existHistoryDb.TodayPlayCount += 1;
+        if (isStageClear)
+            existHistoryDb.TodayPlayCount += 1;
         existHistoryDb.LastPlay = dateTime;
 
         context.CampaignStageHistories.Update(existHistoryDb);

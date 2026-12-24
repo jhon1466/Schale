@@ -158,7 +158,7 @@ public class HexaMapService
         return strategyDataInfos;
     }
 
-    public static Dictionary<int, HexaTileState> AddHexaTileList(HexaTileMap hexaTileMap)
+    public static Dictionary<int, HexaTileState> AddHexaTileList(HexaTileMap hexaTileMap, bool isMapFog = false)
     {
         // TileMapStates is keyed by the tile's index in HexaTileList, and HexaTileState.Id must be that same index (a HexaTile has no numeric id, only a Location).
         // Padding the front of the map with one blank tile per strategy object shifts every real tile's index/Id by StrategyCount and desyncs the client's hex grid from the tile list.
@@ -167,14 +167,28 @@ public class HexaMapService
         if (hexaTileMap.HexaTileList == null)
             return tileDataset;
 
+        var startLocations = isMapFog
+            ? hexaTileMap.HexaTileList
+                .Where(t => t.StartTile || (!string.IsNullOrEmpty(t.ResourcePath) && t.ResourcePath.Contains("StartTile", StringComparison.OrdinalIgnoreCase)))
+                .Select(t => t.Location)
+                .ToList()
+            : [];
+
         for (var i = 0; i < hexaTileMap.HexaTileList.Count; i++)
         {
             var tileData = hexaTileMap.HexaTileList[i];
+            var isFog = tileData.IsFog;
+            if (isMapFog)
+            {
+                var nearStart = startLocations.Any(s => HexDistance(s, tileData.Location) <= 1);
+                isFog = !nearStart;
+            }
+
             tileDataset.Add(i, new HexaTileState
             {
                 Id = i,
                 CanNotMove = tileData.CanNotMove,
-                IsFog = tileData.IsFog,
+                IsFog = isFog,
                 IsHide = tileData.IsHide
             });
         }
@@ -195,6 +209,38 @@ public class HexaMapService
 
         return tileDataset;
     }
+
+    public static void RevealFogAround(
+        HexaTileMap map,
+        HexLocation center,
+        int range,
+        Dictionary<int, HexaTileState>? tileMapStates)
+    {
+        if (map.HexaTileList == null || tileMapStates == null)
+            return;
+
+        var sight = Math.Max(1, range);
+        for (var i = 0; i < map.HexaTileList.Count; i++)
+        {
+            if (tileMapStates.TryGetValue(i, out var state) && state.IsFog &&
+                HexDistance(center, map.HexaTileList[i].Location) <= sight)
+            {
+                state.IsFog = false;
+            }
+        }
+    }
+
+    public static void ClearAllFog(Dictionary<int, HexaTileState>? tileMapStates)
+    {
+        if (tileMapStates == null)
+            return;
+
+        foreach (var state in tileMapStates.Values)
+            state.IsFog = false;
+    }
+
+    private static int HexDistance(HexLocation a, HexLocation b)
+        => (Math.Abs(a.x - b.x) + Math.Abs(a.y - b.y) + Math.Abs(a.z - b.z)) / 2;
 
     public static bool ApplyArriveTileEvents(
         HexaTileMap map,
