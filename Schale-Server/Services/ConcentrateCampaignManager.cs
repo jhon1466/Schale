@@ -145,6 +145,33 @@ public class ConcentrateCampaignManager
             }
         }
 
+        var strategyObjById = _excelService.GetTable<CampaignStrategyObjectExcelT>().ToDictionary(x => x.Id);
+        var startLocations = new List<HexLocation>();
+        var hasFogLightSwitch = false;
+        if (hexaData.HexaStrageyList != null)
+        {
+            foreach (var s in hexaData.HexaStrageyList)
+            {
+                if (!strategyObjById.TryGetValue(s.Id, out var objExcel))
+                    continue;
+                if (objExcel.StrategyObjectType is StrategyObjectType.Start
+                    or StrategyObjectType.FixedStart01
+                    or StrategyObjectType.FixedStart02
+                    or StrategyObjectType.FixedStart03
+                    or StrategyObjectType.FixedStart04)
+                {
+                    startLocations.Add(new HexLocation { x = s.Location.x, y = s.Location.y, z = s.Location.z });
+                }
+                else if (objExcel.StrategyObjectType is StrategyObjectType.Observatory
+                    or StrategyObjectType.Beacon
+                    or StrategyObjectType.BeaconOneTime)
+                {
+                    hasFogLightSwitch = true;
+                }
+            }
+        }
+        var isMapFog = stageExcel.StrategyEnvironment == StrategyEnvironment.MapFog && hasFogLightSwitch;
+
         // DB row keeps every collection non-null (NOT NULL columns); ShapeForWire trims the wire copy down to official's key set at the handler
         var stageSave = new CampaignMainStageSaveDBServer
         {
@@ -158,7 +185,7 @@ public class ConcentrateCampaignManager
             StrategyObjectHistory = new List<long>(),
             ActivatedHexaEventsAndConditions = BuildStartEventActivations(hexaData),
             HexaEventDelayedExecutions = new Dictionary<long, List<long>>(),
-            TileMapStates = HexaMapService.AddHexaTileList(hexaData, stageExcel.StrategyEnvironment == StrategyEnvironment.MapFog),
+            TileMapStates = HexaMapService.AddHexaTileList(hexaData, isMapFog, startLocations),
             DisplayInfos = new List<HexaDisplayInfo>(),
             DeployedEchelonInfos = new List<HexaUnit>(),
             CreateTime = account.GameSettings.ServerDateTime(),
@@ -528,6 +555,7 @@ public class ConcentrateCampaignManager
                             });
                             break;
 
+                        case StrategyObjectType.Beacon:
                         case StrategyObjectType.Observatory:
                             HexaMapService.ClearAllFog(stageSaveData.TileMapStates);
                             stageSaveData.DisplayInfos.Add(new HexaDisplayInfo

@@ -158,7 +158,10 @@ public class HexaMapService
         return strategyDataInfos;
     }
 
-    public static Dictionary<int, HexaTileState> AddHexaTileList(HexaTileMap hexaTileMap, bool isMapFog = false)
+    public static Dictionary<int, HexaTileState> AddHexaTileList(
+        HexaTileMap hexaTileMap,
+        bool isMapFog = false,
+        IReadOnlyCollection<HexLocation>? startLocations = null)
     {
         // TileMapStates is keyed by the tile's index in HexaTileList, and HexaTileState.Id must be that same index (a HexaTile has no numeric id, only a Location).
         // Padding the front of the map with one blank tile per strategy object shifts every real tile's index/Id by StrategyCount and desyncs the client's hex grid from the tile list.
@@ -167,20 +170,20 @@ public class HexaMapService
         if (hexaTileMap.HexaTileList == null)
             return tileDataset;
 
-        var startLocations = isMapFog
-            ? hexaTileMap.HexaTileList
+        var starts = startLocations is { Count: > 0 }
+            ? startLocations
+            : hexaTileMap.HexaTileList
                 .Where(t => t.StartTile || (!string.IsNullOrEmpty(t.ResourcePath) && t.ResourcePath.Contains("StartTile", StringComparison.OrdinalIgnoreCase)))
                 .Select(t => t.Location)
-                .ToList()
-            : [];
+                .ToList();
 
         for (var i = 0; i < hexaTileMap.HexaTileList.Count; i++)
         {
             var tileData = hexaTileMap.HexaTileList[i];
             var isFog = tileData.IsFog;
-            if (isMapFog)
+            if (isMapFog && starts.Count > 0)
             {
-                var nearStart = startLocations.Any(s => HexDistance(s, tileData.Location) <= 1);
+                var nearStart = starts.Any(s => HexDistance(s, tileData.Location) <= 1);
                 isFog = !nearStart;
             }
 
