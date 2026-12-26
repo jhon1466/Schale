@@ -27,14 +27,14 @@ namespace Schale.CLI
     {
         public static async Task Run(bool update, bool console, long? id)
         {
+            AronaBanner.UseUtf8();
+
             // Prevent console freezes: disables QuickEdit mode on Windows and replaces Console.Out with a non-blocking async writer so that pipe buffer saturation can never block request threads.
             ConsoleHelper.Harden();
 
             var config = ConfigLogger.LogConfiguration();
 
-            Console.WriteLine("===========================================");
-            Console.WriteLine("    Schale Server - Blue Archive");
-            Console.WriteLine("===========================================");
+            AronaBanner.Print();
 
             Log.Information("Starting Game Server...");
 

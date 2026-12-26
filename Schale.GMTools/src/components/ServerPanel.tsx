@@ -176,12 +176,18 @@ export default function ServerPanel(props: Props) {
           </div>
         </div>
         <pre ref={logBox} class="console h-[280px]">
-          <For each={props.logs.slice(-400)} fallback={<span class="text-ink-300">{tr().noLogs}</span>}>{(l) =>
+          <For each={props.logs.slice(-400)} fallback={<span class="text-ink-300">{tr().noLogs}</span>}>{(l) => /^[\u2800-\u28ff]+$/.test(l) ? <BrailleLine text={l}/> :
             <div class={/\[ERR\]|error|fail|falló/i.test(l) ? 'err' : /\[gm-tools\]|succeeded|Build succeeded/i.test(l) ? 'ok' : ''}>{l}</div>}</For>
         </pre>
       </section>
     </div>
   );
+}
+
+/** One row of the server's Arona banner. Fonts give the empty cell its own width, so it is drawn as a hidden full one. */
+function BrailleLine(props: { text: string }) {
+  return <div class="braille"><For each={props.text.match(/\u2800+|[^\u2800]+/g) ?? []}>{(part) =>
+    part[0] === '\u2800' ? <span class="opacity-0">{'\u28ff'.repeat(part.length)}</span> : part}</For></div>;
 }
 
 function Info(props: { label: string; value: string; mono?: boolean; dot?: string }) {
