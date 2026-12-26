@@ -14,6 +14,24 @@ namespace Schale.Commands
         [Argument(0, @"^campaign$|^story$|^weekdungeon$|^schooldungeon$|^battlepass$|^specialpass$|^mission$|^help$", "Target content name (campaign, story, weekdungeon, schooldungeon, battlepass, specialpass, mission)", ArgumentFlags.IgnoreCase | ArgumentFlags.Optional)]
         public string target { get; set; } = string.Empty;
 
+        // Permanent stories, plus whatever episodes they require: a few of those belong to other categories, and leaving them out keeps the ones behind them locked.
+        // Event stories are otherwise granted through the event-content protocols, so they are only included when a permanent one asks for them.
+        internal static HashSet<long> StoryModesToClear(List<ScenarioModeExcelT> modes)
+        {
+            var requirements = modes.GroupBy(x => x.ModeId)
+                .ToDictionary(x => x.Key, x => x.SelectMany(m => m.ClearedModeId ?? []).Where(id => id > 0).ToList());
+
+            var result = modes.Where(x => x.EventContentId == 0 && x.ModeType is
+                    ScenarioModeTypes.Main or ScenarioModeTypes.Sub or ScenarioModeTypes.Prologue or ScenarioModeTypes.SpecialOperation or ScenarioModeTypes.Mini)
+                .Select(x => x.ModeId).ToHashSet();
+
+            var frontier = result.ToList();
+            while (frontier.Count > 0)
+                frontier = frontier.SelectMany(id => requirements[id]).Where(id => requirements.ContainsKey(id) && result.Add(id)).ToList();
+
+            return result;
+        }
+
         public override async Task Execute()
         {
             if (string.IsNullOrEmpty(target) || target.ToLower() == "help")
@@ -89,27 +107,15 @@ namespace Schale.Commands
                         .ToHashSet();
                     var newScenarioCount = 0;
 
-                    foreach (var mode in scenarioModeExcel)
+                    foreach (var modeId in StoryModesToClear(scenarioModeExcel))
                     {
-                        // Event stories are granted through the event-content protocols; forcing them here would put ids in the account the client can only resolve mid-event.
-                        if (mode.EventContentId != 0)
-                            continue;
-
-                        // SpecialOperation is the "Ex." tab (Decagrammaton etc.), Mini the short stories - both permanent content, same clear mechanism.
-                        if (mode.ModeType != ScenarioModeTypes.Main &&
-                            mode.ModeType != ScenarioModeTypes.Sub &&
-                            mode.ModeType != ScenarioModeTypes.Prologue &&
-                            mode.ModeType != ScenarioModeTypes.SpecialOperation &&
-                            mode.ModeType != ScenarioModeTypes.Mini)
-                            continue;
-
-                        if (!existingScenarioIds.Add(mode.ModeId))
+                        if (!existingScenarioIds.Add(modeId))
                             continue;
 
                         context.ScenarioHistories.Add(new()
                         {
                             AccountServerId = account.ServerId,
-                            ScenarioUniqueId = mode.ModeId,
+                            ScenarioUniqueId = modeId,
                             ClearDateTime = account.GameSettings.ServerDateTime(),
                         });
                         newScenarioCount++;

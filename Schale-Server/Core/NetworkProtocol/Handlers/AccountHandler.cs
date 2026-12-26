@@ -602,6 +602,8 @@ public class AccountHandler : ProtocolHandlerBase
             AccountAttachmentDB = db.GetAccountAttachments(account.ServerId).FirstMapTo(_mapper)
         };
 
+        response.SNSPostDBs = await new SnsPostService(_excelService).SyncWithStory(db, account);
+
         response.AttachmentEmblemListResponse = new AttachmentEmblemListResponse
         {
             EmblemDBs = db.GetAccountEmblems(account.ServerId).ToMapList(_mapper)

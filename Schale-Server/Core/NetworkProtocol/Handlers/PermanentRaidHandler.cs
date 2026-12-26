@@ -4,6 +4,9 @@ using Schale.FlatData;
 using Schale.MX.GameLogic.DBModel;
 using Schale.MX.NetworkProtocol;
 using Schale_Server.Core;
+using Schale_Server.GameClient;
+using Schale_Server.Services;
+using Schale.Services;
 
 namespace Schale_Server.Core.NetworkProtocol.Handlers;
 
@@ -11,14 +14,17 @@ public class PermanentRaidHandler : ProtocolHandlerBase
 {
     private readonly ISessionKeyService _sessionService;
     private readonly ExcelTableService _excelService;
+    private readonly PermanentRaidService _raids;
 
     public PermanentRaidHandler(
         IProtocolHandlerRegistry registry,
         ISessionKeyService sessionService,
-        ExcelTableService excelService) : base(registry)
+        ExcelTableService excelService,
+        PermanentRaidService raids) : base(registry)
     {
         _sessionService = sessionService;
         _excelService = excelService;
+        _raids = raids;
     }
 
     [ProtocolHandler(Protocol.PermanentRaid_Lobby)]
@@ -33,7 +39,8 @@ public class PermanentRaidHandler : ProtocolHandlerBase
         response.BossManageDBs = _excelService.GetTable<PermanentRaidManageExcelT>()
             .Select(x => new PermanentRaidBossManageDB { GroupType = x.Type, LockStartDate = DateTime.MaxValue, LockEndDate = DateTime.MaxValue })
             .ToList();
-        response.BestScoreHistoryDBs = [];
+        response.BestScoreHistoryDBs = _raids.BestScores(db, account);
+        response.BattleHistoryDB = await _raids.CurrentRun(db, account);
 
         return response;
     }
@@ -45,31 +52,15 @@ public class PermanentRaidHandler : ProtocolHandlerBase
         PermanentRaidEnterBattleResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
-        var now = account.GameSettings.ServerDateTime();
-
-        response.BattleHistoryDB = new PermanentRaidBattleHistoryDB
-        {
-            StageId = request.StageId,
-            StartDate = now,
-            EndDate = DateTime.MaxValue,
-            Status = RaidStatus.Playing
-        };
 
         if (request.AssistUseInfo != null)
         {
-            response.AssistCharacterDB = new AssistCharacterDB
-            {
-                AccountId = account.ServerId,
-                ServerId = request.AssistUseInfo.CharacterDBId,
-                UniqueId = 10000,
-                SlotNumber = 1,
-                Level = 1,
-                StarGrade = 3,
-                CombatStyleIndex = request.AssistUseInfo.CombatStyleIndex,
-                IsMulligan = request.AssistUseInfo.IsMulligan,
-                IsTSAInteraction = request.AssistUseInfo.IsTSAInteraction
-            };
+            var assist = SchaleService.GetAssistCharacter(request.AssistUseInfo.EchelonType)
+                .FirstOrDefault(x => x.AssistCharacterServerId == request.AssistUseInfo.CharacterDBId);
+            response.AssistCharacterDB = RaidService.FinishingAssistCharacterInfo(assist, request.AssistUseInfo);
         }
+
+        response.BattleHistoryDB = await _raids.Enter(db, account, request.StageId, request.AssistUseInfo);
 
         return response;
     }
@@ -81,16 +72,7 @@ public class PermanentRaidHandler : ProtocolHandlerBase
         PermanentRaidEndBattleResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
-        var now = account.GameSettings.ServerDateTime();
-
-        // Nothing permanent-raid-shaped is persisted yet, so no score is banked and the history just closes out the battle the client reported.
-        response.ScoreInfo = new RaidScoreInfo();
-        response.BattleHistoryDB = new PermanentRaidBattleHistoryDB
-        {
-            StartDate = now,
-            EndDate = now,
-            Status = RaidStatus.Close
-        };
+        (response.BattleHistoryDB, response.ScoreInfo) = await _raids.EndBattle(db, account, request.Summary);
 
         return response;
     }
@@ -101,7 +83,7 @@ public class PermanentRaidHandler : ProtocolHandlerBase
         PermanentRaidGiveUpRequest request,
         PermanentRaidGiveUpResponse response)
     {
-        await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+        await _raids.GiveUp(db, await _sessionService.GetAuthenticatedUser(db, request.SessionKey));
         return response;
     }
 }

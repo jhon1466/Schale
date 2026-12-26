@@ -284,6 +284,10 @@ public static class RaidService
             var secondPhase = new[] { 2f / 3, 5f / 8, 7f / 11, 12f / 20, 3.5f / 6, 4f / 7, 13.2f / 23 };
             var thirdPhase = new[] { 1f / 3, 2f / 8, 3f / 11, 4f / 20, 1f / 6, 1.5f / 7, 4.9f / 23 };
 
+            // Binah has stages above the difficulties measured here; keep the phase the client reported for those.
+            if (difficultyIndex >= thirdPhase.Length)
+                return previousPhase;
+
             if (bossHp <= (maxHp * thirdPhase[difficultyIndex])) 
                 return 2;
             else if (bossHp <= (maxHp * secondPhase[difficultyIndex])) 

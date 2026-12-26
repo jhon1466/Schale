@@ -1856,8 +1856,19 @@ namespace Schale.MX.GameLogic.DBModel
         public RaidStatus Status { get; set; }
         public RaidBattleDB? RaidBattleDB { get; set; }
         public List<RaidBossDB>? RaidBossDBs { get; set; }
-        public List<long>? ParticipateCharacterServerIds { get; set; }
-        public ClanAssistUseInfo? AssistUseInfo { get; set; }
+        public long AssistCharacterDBId { get; set; }
+        public List<long>? ParticipateCharacterUniqueIds { get; set; }
+    }
+
+    public class SNSPostDB : ParcelBase
+    {
+        public override ParcelType Type { get => ParcelType.SNSPost; }
+
+        public long SNSId { get; set; }
+        public long PostId { get; set; }
+        public DateTime ReceiveDate { get; set; }
+        public DateTime? ReadDate { get; set; }
+        public override IEnumerable<ParcelInfo>? ParcelInfos { get; }
     }
 
     public class PickupCharacterSelectionDB

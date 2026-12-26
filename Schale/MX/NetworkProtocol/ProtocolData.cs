@@ -525,6 +525,7 @@ namespace Schale.MX.NetworkProtocol
         PermanentRaid_EnterBattle = 54001,
         PermanentRaid_EndBattle = 54002,
         PermanentRaid_GiveUp = 54003,
+        SNS_PostRead = 55000,
     }
 
     public enum ServerNotificationFlag : int
@@ -1268,6 +1269,9 @@ namespace Schale.MX.NetworkProtocol
         BattlePassExpiredError = 50005,
         PermanentRaidNotOpen = 52000,
         PermanentRaidDataNotFound = 52001,
+        PermanentRaidBossIsLocked = 52002,
+        PermanentRaidBossIsAlreadyClosed = 52003,
+        SNSPostNotExistToRead = 53000,
     }
 
 }

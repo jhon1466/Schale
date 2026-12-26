@@ -162,6 +162,9 @@ public class ParcelHandler
                     case ParcelType.Sticker:
                         await parcelResolver.UpdateSticker(parcel);
                         break;
+                    case ParcelType.SNSPost:
+                        parcelResolver.AddSnsPost(parcel, _excelService.GetTable<SNSPostExcelT>());
+                        break;
                     case ParcelType.Costume:
                         await parcelResolver.UpdateCostume(parcel, _costumeExcels);
                         break;

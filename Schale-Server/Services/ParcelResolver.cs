@@ -448,6 +448,24 @@ public class ParcelResolver
         CreateParcelInfo(parcel);
     }
 
+    // Not listed among the obtained parcels: the client has no reward icon for a post, it just adds it to the feed.
+    public void AddSnsPost(ParcelResult parcel, List<SNSPostExcelT> postExcels)
+    {
+        var excel = postExcels.FirstOrDefault(x => x.Id == parcel.Id);
+        if (IsConsume || excel == null || Context.SnsPosts.Any(x => x.AccountServerId == Account.ServerId && x.PostId == parcel.Id))
+            return;
+
+        var post = new SnsPostDBServer
+        {
+            AccountServerId = Account.ServerId,
+            SnsId = excel.SNSInfoId,
+            PostId = parcel.Id,
+            ReceiveDate = Account.GameSettings.ServerDateTime()
+        };
+        Context.SnsPosts.Add(post);
+        ParcelResult.SNSPostDBs.AddRange(SnsPostService.ToDto([post]));
+    }
+
     public async Task UpdateSticker(ParcelResult parcel)
     {
         if (IsConsume) return;

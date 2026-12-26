@@ -47,6 +47,12 @@ namespace Schale_Server.Managers
         public async Task<(CharacterDBServer, EquipmentDBServer?, EquipmentDBServer)> EquipmentEquip(
             SchaleDataContext context, AccountDBServer account, EquipmentItemEquipRequest req)
         {
+            // settled before anything is written, so a refused request cannot leave a piece bound to nobody
+            var equippedCharacter = context.GetAccountCharacters(account.ServerId).FirstOrDefault(x => x.ServerId == req.CharacterServerId)
+                ?? throw new WebAPIException(WebAPIErrorCode.CharacterNotFound);
+            if (req.SlotIndex is < 0 or > 2)
+                throw new WebAPIException(WebAPIErrorCode.EquipmentNotMatchingSlotItemCategory);
+
             var originalStack = context.Equipments.FirstOrDefault(x =>
                     x.AccountServerId == account.ServerId &&
                     x.ServerId == req.EquipmentServerId &&
@@ -83,8 +89,6 @@ namespace Schale_Server.Managers
 
             await context.SaveChangesAsync();
 
-            var equippedCharacter = context.Characters.FirstOrDefault(x => x.ServerId == req.CharacterServerId)
-                ?? throw new WebAPIException(WebAPIErrorCode.CharacterNotFound);
             equippedCharacter.EquipmentServerIds ??= [];
 
             while (equippedCharacter.EquipmentServerIds.Count < 3)

@@ -238,6 +238,7 @@ namespace Schale.MX.GameLogic.Parcel
         public List<long> RemovedFurnitureIds { get; set; } = new();
         public List<long> RemovedItemIds { get; set; } = new();
         public Dictionary<long, int> SecretStoneCharacterIdAndCounts { get; set; } = new();
+        public List<SNSPostDB> SNSPostDBs { get; set; } = new();
         public List<StickerDB> StickerDBs { get; set; } = new();
         public List<CharacterDB> TSSCharacterDBs { get; set; } = new();
         public List<WeaponDB> WeaponDBs { get; set; } = new();

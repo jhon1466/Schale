@@ -73,6 +73,9 @@ namespace Schale.Data.GameModel
     public class EliminateRaidDataInfo : RaidDataInfo
     {
         public Dictionary<int, int> SweepPointByRaidUniqueId { get; set; } = [];
+
+        // Last season the calendar put the account on. A season picked by hand stays until the calendar moves past this one.
+        public long CalendarSeasonId { get; set; }
     }
 
     public class TimeAttackDungeonDataInfo

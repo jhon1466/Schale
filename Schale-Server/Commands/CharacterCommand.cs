@@ -40,7 +40,7 @@ namespace Schale.Commands
             }
 
 
-            var characterDB = context.Characters;
+            var characterDB = context.GetAccountCharacters(account.ServerId);
             var options = string.IsNullOrEmpty(Options) ? "barebone" : Options;
             List<string> optionList = ["barebone", "basic", "ue30", "ue50", "max", "level", "star", "skill", "ps"];
 
@@ -128,7 +128,7 @@ namespace Schale.Commands
 
         private async Task ShowCharacters(SchaleDataContext context)
         {
-            var characters = context.Characters
+            var characters = context.GetAccountCharacters(connection.AccountServerId)
                 .OrderBy(x => x.UniqueId);
 
             await connection.SendChatMessage("Current Characters:");

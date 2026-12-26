@@ -2,6 +2,7 @@ using BlueArchiveAPI.Services;
 using Schale.Data;
 using Schale.Data.GameModel;
 using Schale.FlatData;
+using Schale.GameMasters;
 using Schale.MX.Logic.Battles.Summary;
 
 namespace Schale_Server.Services;
@@ -34,6 +35,33 @@ public class EliminateRaidManager
         return DateTime.Parse(
             raidSeasonExcels.FirstOrDefault(x => x.SeasonId == account.ContentInfo.EliminateRaidDataInfo.SeasonId).SeasonStartData
         );
+    }
+
+    /// <summary>
+    /// Moves the account to the season the game's calendar has on, once per season: a season picked by hand is kept until the next one starts.
+    /// Seasons announced before their stages ship are skipped, and between two seasons the last one stays open.
+    /// </summary>
+    public async Task FollowCalendar(SchaleDataContext context, AccountDBServer account)
+    {
+        var now = account.GameSettings.ServerDateTime();
+        var groups = raidStageExcels.Select(x => x.RaidBossGroup).ToHashSet();
+        var season = raidSeasonExcels
+            .Where(x => new[] { x.OpenRaidBossGroup01, x.OpenRaidBossGroup02, x.OpenRaidBossGroup03 }.All(groups.Contains))
+            .Where(x => DateTime.TryParse(x.SeasonStartData, out var start) && start <= now)
+            .MaxBy(x => DateTime.Parse(x.SeasonStartData));
+
+        var info = account.ContentInfo.EliminateRaidDataInfo;
+        if (season == null || info.CalendarSeasonId == season.SeasonId)
+            return;
+
+        // The first time, an account past the default season got there by hand.
+        var pickedByHand = info.CalendarSeasonId == 0 && info.SeasonId > 1;
+        info.CalendarSeasonId = season.SeasonId;
+        if (!pickedByHand && info.SeasonId != season.SeasonId)
+            await ContentGM.SetEliminateRaidSeason(context, account, excelTableService, season.SeasonId);
+
+        context.Entry(account).Property(x => x.ContentInfo).IsModified = true;
+        await context.SaveChangesAsync();
     }
 
     public EliminateRaidLobbyInfoDBServer GetLobbyData(SchaleDataContext context, AccountDBServer account)

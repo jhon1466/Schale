@@ -27,6 +27,9 @@ namespace Schale.Data
         public DbSet<EchelonPresetGroupDBServer> EchelonPresetGroups { get; set; }
         public DbSet<CafeDBServer> Cafes { get; set; }
         public DbSet<FurnitureDBServer> Furnitures { get; set; }
+        public DbSet<CafePresetSlotDBServer> CafePresetSlots { get; set; }
+        public DbSet<PermanentRaidRunDBServer> PermanentRaidRuns { get; set; }
+        public DbSet<SnsPostDBServer> SnsPosts { get; set; }
         public DbSet<MemoryLobbyDBServer> MemoryLobbies { get; set; }
         public DbSet<MailDBServer> Mails { get; set; }
         public DbSet<EmblemDBServer> Emblems { get; set; }
@@ -134,6 +137,14 @@ namespace Schale.Data
             accountEntity.HasMany(x => x.EchelonPresets).WithOne(x => x.Account).HasForeignKey(x => x.AccountServerId).IsRequired();
             accountEntity.HasMany(x => x.EchelonPresetGroups).WithOne(x => x.Account).HasForeignKey(x => x.AccountServerId).IsRequired();
             accountEntity.HasMany(x => x.Cafes).WithOne(x => x.Account).HasForeignKey(x => x.AccountServerId).IsRequired();
+            modelBuilder.Entity<CafePresetSlotDBServer>().HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountServerId).IsRequired();
+            modelBuilder.Entity<CafePresetSlotDBServer>().Property(x => x.Pieces).HasJsonConversion();
+            modelBuilder.Entity<SnsPostDBServer>().HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountServerId).IsRequired();
+            modelBuilder.Entity<PermanentRaidRunDBServer>().HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountServerId).IsRequired();
+            modelBuilder.Entity<PermanentRaidRunDBServer>().Property(x => x.Battle).HasJsonConversion();
+            modelBuilder.Entity<PermanentRaidRunDBServer>().Property(x => x.Bosses).HasJsonConversion();
+            modelBuilder.Entity<PermanentRaidRunDBServer>().Property(x => x.UsedCharacterIds).HasJsonConversion();
+            modelBuilder.Entity<PermanentRaidRunDBServer>().Property(x => x.Decks).HasJsonConversion();
             accountEntity.HasMany(x => x.Furnitures).WithOne(x => x.Account).HasForeignKey(x => x.AccountServerId).IsRequired();
             accountEntity.HasMany(x => x.MemoryLobbies).WithOne(x => x.Account).HasForeignKey(x => x.AccountServerId).IsRequired();
             accountEntity.HasMany(x => x.Mails).WithOne(x => x.Account).HasForeignKey(x => x.AccountServerId).IsRequired();

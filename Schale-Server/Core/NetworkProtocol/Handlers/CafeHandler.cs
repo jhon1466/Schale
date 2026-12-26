@@ -6,6 +6,7 @@ using Schale.Data;
 using Schale.Data.GameModel;
 using Schale.Data.ModelMapping;
 using Schale.MX.NetworkProtocol;
+using Schale.MX.GameLogic.DBModel;
 using Schale.MX.GameLogic.Parcel;
 using Schale.FlatData;
 using Schale_Server.Core;
@@ -20,6 +21,7 @@ public class CafeHandler : ProtocolHandlerBase
     private readonly IMapper _mapper;
     private readonly CafeManager _cafeManager;
     private readonly MissionService _missionService;
+    private readonly CafePresetService _presetService;
 
     public CafeHandler(
         IProtocolHandlerRegistry registry,
@@ -27,13 +29,15 @@ public class CafeHandler : ProtocolHandlerBase
         ExcelTableService excelService,
         IMapper mapper,
         CafeManager cafeManager,
-        MissionService missionService) : base(registry)
+        MissionService missionService,
+        CafePresetService presetService) : base(registry)
     {
         _sessionService = sessionService;
         _excelService = excelService;
         _mapper = mapper;
         _cafeManager = cafeManager;
         _missionService = missionService;
+        _presetService = presetService;
     }
 
     [ProtocolHandler(Protocol.Cafe_Get)]
@@ -304,6 +308,9 @@ public class CafeHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
+        response.CafePresetDBs = await _presetService.List(db, account, CafePresetType.Preset);
+        response.CafeCopyPresetDBs = await _presetService.List(db, account, CafePresetType.CopyPreset);
+
         return response;
     }
 
@@ -314,6 +321,10 @@ public class CafeHandler : ProtocolHandlerBase
         CafeApplyPresetResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+
+        await _presetService.Apply(db, account, request.PresetType, request.SlotId, request.CafeDBId, request.UseOtherCafeFurniture);
+        response.CafeDBs = db.GetAccountCafes(account.ServerId).ToMapList(_mapper);
+        response.FurnitureDBs = db.GetAccountFurnitures(account.ServerId).ToMapList(_mapper);
 
         return response;
     }
@@ -342,6 +353,8 @@ public class CafeHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
+        await _presetService.Rename(db, account, request.PresetType, request.SlotId, request.PresetName);
+
         return response;
     }
 
@@ -352,6 +365,8 @@ public class CafeHandler : ProtocolHandlerBase
         CafeClearPresetResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+
+        await _presetService.Clear(db, account, request.PresetType, request.SlotId);
 
         return response;
     }
@@ -375,6 +390,8 @@ public class CafeHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
+        await _presetService.Save(db, account, request.CafeDBId, request.SlotId);
+
         return response;
     }
 
@@ -386,7 +403,7 @@ public class CafeHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
-        response.DeployCountByFurnitureId = new();
+        response.DeployCountByFurnitureId = await _presetService.CountPieces(db, account, request.PresetType, request.SlotId);
 
         return response;
     }
@@ -398,6 +415,8 @@ public class CafeHandler : ProtocolHandlerBase
         CafeUpdateCopyPresetFurnitureResponse response)
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
+
+        await _presetService.Copy(db, account, request.TargetAccountId, request.TargetCafeDBId, request.SlotId);
 
         return response;
     }

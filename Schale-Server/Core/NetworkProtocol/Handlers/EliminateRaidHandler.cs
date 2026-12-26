@@ -58,6 +58,7 @@ public class EliminateRaidHandler : ProtocolHandlerBase
     {
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
+        await _raidManager.FollowCalendar(db, account);
         var raidLobby = await _raidManager.GetUpdatedLobby(db, account);
 
         response.SeasonType = RaidSeasonType.Open;

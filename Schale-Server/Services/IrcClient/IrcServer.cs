@@ -102,11 +102,11 @@ namespace Schale.Services.IrcClient
                         await HandlePrivMsg(parameters, tcpClient);
                         break;
                     case IrcCommand.PING:
-                        result = await HandlePing(parameters);
+                        result = HandlePing(parameters);
                         break;
                 }
 
-                if (result != null || result != "")
+                if (!string.IsNullOrEmpty(result))
                     await writer.WriteLineAsync(result);
             }
 
@@ -213,9 +213,10 @@ namespace Schale.Services.IrcClient
             }
         }
 
-        private async Task<string> HandlePing(string parameters)
+        // clients drop the connection when the token they sent does not come back
+        internal static string HandlePing(string parameters)
         {
-            return new Reply().ToString();
+            return "PONG :" + parameters.Trim().TrimStart(':');
         }
     }
 

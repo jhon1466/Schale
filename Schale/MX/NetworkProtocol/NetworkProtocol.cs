@@ -357,6 +357,7 @@ namespace Schale.MX.NetworkProtocol
         public List<PickupFirstGetHistoryDB>? PickupFirstGetHistoryDBs { get; set; }
         public List<long>? AccountLevelRewardIds { get; set; }
         public List<ShopRecruitMileageHistoryDB>? ShopRecruitMileageHistoryDBs { get; set; }
+        public List<SNSPostDB>? SNSPostDBs { get; set; }
     }
 
     public class CheckAccountLevelRewardRequest : RequestPacket
@@ -5866,6 +5867,18 @@ namespace Schale.MX.NetworkProtocol
     public class PermanentRaidGiveUpResponse : ResponsePacket
     {
         public override Protocol Protocol { get => Protocol.PermanentRaid_GiveUp; }
+    }
+
+    public class SNSPostReadRequest : RequestPacket
+    {
+        public override Protocol Protocol { get => Protocol.SNS_PostRead; }
+        public long SNSId { get; set; }
+    }
+
+    public class SNSPostReadResponse : ResponsePacket
+    {
+        public override Protocol Protocol { get => Protocol.SNS_PostRead; }
+        public List<SNSPostDB>? SNSPostDBs { get; set; }
     }
 
     public class ProofTokenRequestQuestionRequest : RequestPacket

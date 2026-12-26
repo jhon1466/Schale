@@ -9,6 +9,9 @@ namespace Schale.Managers
         public static void AddManagers(this IServiceCollection services)
         {
             services.AddSingleton<CafeManager>();
+            services.AddSingleton<CafePresetService>();
+            services.AddSingleton<PermanentRaidService>();
+            services.AddSingleton<SnsPostService>();
             services.AddSingleton<CampaignManager>();
             services.AddSingleton<CharacterManager>();
             services.AddSingleton<ConcentrateCampaignManager>();

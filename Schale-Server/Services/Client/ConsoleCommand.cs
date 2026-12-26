@@ -11,7 +11,10 @@ namespace Schale.Services.Client
             while (true)
             {
                 var input = Console.ReadLine();
-                if (string.IsNullOrEmpty(input) || connection == null)
+                // no console attached (started from GM Tools or a service): every read returns null at once and the loop would spin
+                if (input == null)
+                    return;
+                if (input.Length == 0 || connection == null)
                     continue;
 
                 if (input.StartsWith('/'))
@@ -23,7 +26,8 @@ namespace Schale.Services.Client
                         var commandArgs = args.Skip(1).ToArray();
 
                         var command = CommandFactory.CreateCommand(commandName, connection, commandArgs);
-                        command?.Execute();
+                        if (command != null)
+                            await command.Execute();
                     }
                     catch (Exception ex)
                     {

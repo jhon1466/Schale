@@ -414,7 +414,7 @@ namespace Schale.GameMasters
                 eliminateRaidLobby.SeasonStartDate = serverTime.AddHours(-3);
                 eliminateRaidLobby.SeasonEndDate = serverTime.AddDays(4);
                 eliminateRaidLobby.SettlementEndDate = serverTime.AddDays(5);
-                eliminateRaidLobby.NextSeasonId = account.ContentInfo.RaidDataInfo.SeasonId + 1;
+                eliminateRaidLobby.NextSeasonId = seasonId + 1;
                 eliminateRaidLobby.NextSeasonStartDate = serverTime.AddMonths(1);
                 eliminateRaidLobby.NextSeasonEndDate = serverTime.AddMonths(1).AddDays(7);
                 eliminateRaidLobby.NextSettlementEndDate = serverTime.AddMonths(1).AddDays(8);
