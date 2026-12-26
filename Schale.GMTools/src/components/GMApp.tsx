@@ -17,12 +17,11 @@ const ROUTES: { id: Tab; icon: string }[] = [
   { id: 'console', icon: 'fa-solid fa-terminal' },
 ];
 
-// [CurrencyTypes id, enum name as the server serializes it, label, SchaleDB icon]
-const CURRENCIES: [number, string, string, string][] = [
-  [1, 'Gold', 'Créditos', 'gold'], [4, 'Gem', 'Pyroxenos', 'gem'], [5, 'ActionPoint', 'AP', 'ap'],
-  [6, 'AcademyTicket', 'Ticket Academia', 'academyticket'], [7, 'ArenaTicket', 'Ticket Arena', 'arenaticket'],
-  [8, 'RaidTicket', 'Ticket Raid', 'raidticket'], [17, 'TimeAttackDungeonTicket', 'Ticket J.F.D.', 'timeattackticket'],
-  [24, 'EliminateTicketA', 'Ticket Grand Assault', 'eliminateraidticketa'], [18, 'MasterCoin', 'Master Coin', 'mastercoin'],
+// [CurrencyTypes id, enum name as the server serializes it, SchaleDB icon]; names are tr().curNames, in this order
+const CURRENCIES: [number, string, string][] = [
+  [1, 'Gold', 'gold'], [4, 'Gem', 'gem'], [5, 'ActionPoint', 'ap'], [6, 'AcademyTicket', 'academyticket'], [7, 'ArenaTicket', 'arenaticket'],
+  [8, 'RaidTicket', 'raidticket'], [17, 'TimeAttackDungeonTicket', 'timeattackticket'], [24, 'EliminateTicketA', 'eliminateraidticketa'],
+  [18, 'MasterCoin', 'mastercoin'],
 ];
 const curIcon = (slug: string) => `https://schaledb.com/images/item/icon/currency_icon_${slug}.webp`;
 const COMMANDS = ['help', 'giveall', 'max all', 'giveallequip', 'inventory add lobbies', 'unlockall campaign', 'unlockall story', 'unlockall mission', 'unlockall battlepass', 'currency 4 99999', 'give <item> <cantidad>', 'character add <id> max', 'setseason', 'clearinventory', 'gacha'];
@@ -162,6 +161,7 @@ export default function GMApp() {
                 <option value="en" style={{ background: "#ffffff", color: "#1b2c40" }}>English</option>
                 <option value="zh" style={{ background: "#ffffff", color: "#1b2c40" }}>中文</option>
                 <option value="ja" style={{ background: "#ffffff", color: "#1b2c40" }}>日本語</option>
+                <option value="kr" style={{ background: "#ffffff", color: "#1b2c40" }}>한국어</option>
               </select>
             </label>
             <label class="flex items-center gap-2 rounded-md bg-white/25 px-3 py-1.5 text-[11px] font-bold">
@@ -299,7 +299,7 @@ function Accounts(props: { online: boolean; notify: (m: string, e?: boolean) => 
   const loadCurrencies = async (id: string) => { try { setCurrencies(await api('GET', `api/admin/account/${id}/currencies`)); } catch (e) { setCurrencies(undefined); props.notify(String(e), true); } };
   const del = async (r: any) => {
     const id = Number(get(r, 'serverId'));
-    const answer = window.prompt(`Escribe el UID para borrar la cuenta ${id} (${get(r, 'nickname') || ''})`);
+    const answer = window.prompt(fmt(tr().delAccPrompt, { id, name: get(r, 'nickname') || '' }));
     if (answer?.trim() !== String(id)) return;
     setBusy(true);
     try { await api('POST', 'api/admin/account/delete', { serverId: id }); props.notify(`UID ${id} ✓`); if (props.uid === String(id)) props.setUid(''); setCurrencies(undefined); await load(); }
@@ -334,7 +334,7 @@ function Accounts(props: { online: boolean; notify: (m: string, e?: boolean) => 
               <span class="avatar">{String(get(r, 'nickname') || '?').slice(0, 1).toUpperCase()}</span>
               <span class="min-w-0 flex-1"><b class="block truncate text-[13px]">{get(r, 'nickname') || tr().noName}</b><small class="text-[11px] text-ink-500">UID {get(r, 'serverId')} · Lv. {get(r, 'level')}</small></span>
               <small class="text-[10px] text-ink-500">{get(r, 'lastConnectTime') ? new Date(get(r, 'lastConnectTime')).toLocaleDateString() : '—'}</small>
-              <span role="button" title="Borrar cuenta" class="ml-1 grid size-7 place-items-center rounded text-[#c2304b] hover:bg-[#ffe5ea]" onClick={(e) => { e.stopPropagation(); void del(r); }}><i class="fa-solid fa-trash"/></span>
+              <span role="button" title={tr().delAcc} class="ml-1 grid size-7 place-items-center rounded text-[#c2304b] hover:bg-[#ffe5ea]" onClick={(e) => { e.stopPropagation(); void del(r); }}><i class="fa-solid fa-trash"/></span>
             </button>)}</For>
         </div>
       </section>
@@ -344,14 +344,14 @@ function Accounts(props: { online: boolean; notify: (m: string, e?: boolean) => 
           <h3 class="card-title mb-3 flex items-center gap-2"><Fa icon="fa-solid fa-coins" class="text-ba-blue"/> {tr().currencies} {props.uid ? `· UID ${props.uid}` : ''}</h3>
           <Show when={currencies()} fallback={<p class="card-caption mb-3">{tr().selectAccCur}</p>}>
             <div class="mb-4 grid grid-cols-3 gap-2">
-              <For each={CURRENCIES}>{([id, key, label, icon]) => {
+              <For each={CURRENCIES}>{([id, key, icon], i) => {
                 const v = () => { const d = currencies()!; const k = Object.keys(d).find((x) => x === String(id) || x.toLowerCase() === key.toLowerCase()); return k ? Number(d[k]).toLocaleString() : '0'; };
-                return <div class="metric-tile"><span class="flex items-center gap-1.5"><img src={curIcon(icon)} alt="" class="size-5 object-contain"/>{label}</span><b>{v()}</b></div>;
+                return <div class="metric-tile"><span class="flex items-center gap-1.5"><img src={curIcon(icon)} alt="" class="size-5 object-contain"/>{tr().curNames[i()]}</span><b>{v()}</b></div>;
               }}</For>
             </div>
           </Show>
           <div class="grid grid-cols-[1fr_1fr_auto] items-end gap-3">
-            <label class="field-label !mb-0">{tr().currency}<select class="input-field" value={cur()} onChange={(e) => setCur(e.currentTarget.value)}><For each={CURRENCIES}>{([id, , label]) => <option value={id}>{label}</option>}</For></select></label>
+            <label class="field-label !mb-0">{tr().currency}<select class="input-field" value={cur()} onChange={(e) => setCur(e.currentTarget.value)}><For each={CURRENCIES}>{([id], i) => <option value={id}>{tr().curNames[i()]}</option>}</For></select></label>
             <label class="field-label !mb-0">{tr().amount}<input class="input-field" type="number" value={amount()} onInput={(e) => setAmount(e.currentTarget.value)}/></label>
             <Btn disabled={busy()} onClick={() => void setCurrency()}><Fa icon="fa-solid fa-floppy-disk"/> {tr().setBtn}</Btn>
           </div>

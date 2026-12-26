@@ -26,8 +26,18 @@ const L = {
     maxOne: 'Max', added: 'Added', maxed: 'Maxed', starSet: 'Stars changed', search: 'Search…', reload: 'Reload',
     needUid: 'Select an account (UID) first.', edit: 'Edit student', bond: 'Bond', star: 'Stars', passive: 'Passive', sub: 'Sub', save: 'Save', cancel: 'Cancel', saved: 'Student saved. Restart the game to see it.', allMax: 'All max', clickEdit: 'Click a student to edit it', sensei: 'Sensei to level 90', count: '{n} of {t}', noChars: 'No students.', lvl: 'Lv.', name: 'Name',
   },
+  kr: {
+    quick: '빠른 작업', quickHint: '선택된 계정에 적용됩니다. 확인하려면 게임을 재시작해 주세요.',
+    giveall: '모든 학생 지급', maxall: '모든 학생 최대 육성', lobbies: 'Live2D 해금 (메모리얼 로비)',
+    maps: '캠페인 + 스토리 해금', dungeons: '던전 해금', missions: '미션 완료',
+    bp: '배틀 패스 해금', specialPass: '스페셜 패스 해금', equip: '모든 장비', inv: '모든 아이템', furniture: '모든 가구',
+    maxcur: '모든 재화 최대치', everything: '모두 해금', done: '완료', confirmAll: '계정 {uid}의 모든 항목을 해금할까요? 시간이 걸릴 수 있습니다.',
+    students: '학생', owned: '보유', add: '학생 추가', addHint: '이름으로 검색', preset: '프리셋',
+    maxOne: '최대 육성', added: '추가됨', maxed: '최대 육성 완료', starSet: '성급이 변경되었습니다', search: '검색…', reload: '새로고침',
+    needUid: '먼저 계정(UID)을 선택해 주세요.', edit: '학생 편집', bond: '인연 랭크', star: '성급', passive: '패시브', sub: '서브', save: '저장', cancel: '취소', saved: '학생 정보를 저장했습니다. 확인하려면 게임을 재시작해 주세요.', allMax: '모두 최대치', clickEdit: '학생을 클릭하면 편집할 수 있습니다', sensei: '선생님 레벨 90', count: '{n} / {t}', noChars: '학생이 없습니다.', lvl: 'Lv.', name: '이름',
+  },
 };
-const t = () => (currentLang() === 'es' ? L.es : L.en);
+const t = () => { const l = currentLang(); return l === 'es' || l === 'kr' ? L[l] : L.en; };
 
 export async function runCommand(uid: number, command: string): Promise<string> {
   const r = await api<any>('POST', 'api/admin/command', { uid, command: command.replace(/^[!/]/, '') });

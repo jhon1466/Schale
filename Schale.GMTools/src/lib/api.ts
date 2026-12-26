@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { currentLang } from './i18n';
 
 export type CommitInfo = { sha: string; message: string; author: string; date: string };
 export type UpdateInfo = { checkedAt: number; remoteSha: string | null; updateAvailable: boolean; commits: CommitInfo[]; error: string | null };
@@ -43,9 +44,10 @@ export function ago(iso: string) {
   const d = new Date(iso).getTime();
   if (!d) return '';
   const s = Math.max(0, (Date.now() - d) / 1000);
-  if (s < 60) return 'hace un momento';
-  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
-  if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
-  return `hace ${Math.floor(s / 86400)} d`;
+  const rel = new Intl.RelativeTimeFormat(currentLang() === 'kr' ? 'ko' : currentLang(), { numeric: 'auto', style: 'short' });
+  if (s < 60) return rel.format(0, 'second');
+  if (s < 3600) return rel.format(-Math.floor(s / 60), 'minute');
+  if (s < 86400) return rel.format(-Math.floor(s / 3600), 'hour');
+  return rel.format(-Math.floor(s / 86400), 'day');
 }
 export const uptime = (s?: number | null) => (s == null ? '—' : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`);
