@@ -147,6 +147,62 @@ public class MissionService
         };
     }
 
+    /// <summary>
+    /// "Complete N or more daily/weekly tasks": the row lists exactly which tasks count, and the client reads the progress as the number of
+    /// entries in ProgressParameters, so each claimed task is one entry. Derived from the claims of the current window rather than
+    /// ticked, so an account whose claims were not counted at the time catches up on the next mission sync.
+    /// </summary>
+    public List<MissionProgressDB> SyncCompleteMissionTasks(SchaleDataContext context, AccountDBServer account)
+    {
+        var now = account.GameSettings.ServerDateTime();
+        var updated = new List<MissionProgressDB>();
+        var metas = _excelService.GetTable<MissionExcelT>()
+            .Where(m => m.CompleteConditionType == MissionCompleteConditionType.Reset_CompleteMission
+                && m.CompleteConditionParameter is { Count: > 0 }
+                && ExcelDate(m.StartDate, DateTime.MinValue) <= now && now < ExcelDate(m.EndDate, DateTime.MaxValue))
+            .ToList();
+        if (metas.Count == 0)
+            return updated;
+
+        // Claims made by this very request may still be unsaved.
+        var claims = context.MissionHistories.Where(h => h.AccountServerId == account.ServerId).ToList()
+            .Concat(context.MissionHistories.Local.Where(h => h.AccountServerId == account.ServerId))
+            .ToList();
+
+        foreach (var meta in metas)
+        {
+            var claimed = claims.Where(h => !IsStale(meta.ResetType, h.CompleteTime, now)).Select(h => h.MissionUniqueId).ToHashSet();
+            if (claimed.Contains(meta.Id))
+                continue;
+
+            var done = meta.CompleteConditionParameter!.Where(claimed.Contains).Distinct().ToDictionary(id => id, _ => 1L);
+            var row = context.MissionProgresses.Local.FirstOrDefault(m => m.AccountServerId == account.ServerId && m.MissionUniqueId == meta.Id)
+                ?? context.MissionProgresses.FirstOrDefault(m => m.AccountServerId == account.ServerId && m.MissionUniqueId == meta.Id);
+            if (row == null && done.Count == 0)
+                continue;
+
+            if (row == null)
+            {
+                row = new MissionProgressDBServer { AccountServerId = account.ServerId, MissionUniqueId = meta.Id, StartTime = now };
+                context.MissionProgresses.Add(row);
+            }
+            else if (IsStale(meta.ResetType, row.StartTime, now))
+                row.StartTime = now;
+            else if (row.ProgressParameters != null && done.Keys.ToHashSet().SetEquals(row.ProgressParameters.Keys))
+                continue;
+
+            row.ProgressParameters = done;
+            row.Complete = done.Count >= Math.Max(1, meta.CompleteConditionCount);
+            MissionChangeLog.Record(context, row);
+            updated.Add(row.ToMap(_mapper));
+        }
+
+        return updated;
+    }
+
+    private static DateTime ExcelDate(string? value, DateTime fallback)
+        => DateTime.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsed) ? parsed : fallback;
+
     /// <summary>"Clear N Normal/Hard stages" tasks: the difficulty is not on the stage row, the chapter lists which ids are Hard.</summary>
     public List<MissionProgressDB> TickCampaignStageDifficulty(SchaleDataContext context, AccountDBServer account, long stageId, long count = 1)
     {

@@ -50,6 +50,7 @@ public class MissionHandler : ProtocolHandlerBase
         var account = await _sessionService.GetAuthenticatedUser(db, request.SessionKey);
 
         _stateEvaluator.Sync(db, account);
+        _missionService.SyncCompleteMissionTasks(db, account);
         await db.SaveChangesAsync();
         var missionProgresses = db.GetAccountMissionProgresses(account.ServerId).ToList();
 
@@ -91,6 +92,7 @@ public class MissionHandler : ProtocolHandlerBase
         if (request.EventContentId == null)
         {
             _stateEvaluator.Sync(db, account);
+            _missionService.SyncCompleteMissionTasks(db, account);
             await db.SaveChangesAsync();
             // Official's account-wide ProgressDBs holds mission + guide-mission rows only. Battle-pass rows (shared MissionProgresses storage, served by BattlePass_MissionList) and event rows never appear here.
             var claimedSet = claims.ToHashSet();
@@ -551,6 +553,13 @@ public class MissionHandler : ProtocolHandlerBase
             response.MissionProgressDBs = new List<MissionProgressDB>();
         }
 
+        // Sudden and limited tasks count here too, so this runs for every category.
+        if (eventContentId == 0)
+        {
+            response.MissionProgressDBs.AddRange(_missionService.SyncCompleteMissionTasks(db, account));
+            await db.SaveChangesAsync();
+        }
+
         return response;
     }
 
@@ -694,6 +703,13 @@ public class MissionHandler : ProtocolHandlerBase
                 distinctTargets.Select(p => p.MissionUniqueId));
             if (updatedEventMeta.Count > 0)
                 response.MissionProgressDBs = updatedEventMeta;
+        }
+
+        if (request.EventContentId.GetValueOrDefault() == 0)
+        {
+            var completeMissionTasks = _missionService.SyncCompleteMissionTasks(db, account);
+            if (completeMissionTasks.Count > 0)
+                (response.MissionProgressDBs ??= []).AddRange(completeMissionTasks);
         }
 
         await db.SaveChangesAsync();
