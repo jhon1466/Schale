@@ -7,16 +7,6 @@ namespace Schale_Server.Services;
 
 public class EchelonService
 {
-    public static EchelonDBServer GetEchelon(SchaleDataContext context, EchelonDBServer echelonData)
-    {
-        return context.Echelons.FirstOrDefault(e =>
-            e.AccountServerId == echelonData.AccountServerId &&
-            e.EchelonType == echelonData.EchelonType &&
-            e.EchelonNumber == echelonData.EchelonNumber &&
-            e.ExtensionType == echelonData.ExtensionType
-        );
-    }
-
     public static EchelonPresetDBServer GetEchelonPreset(SchaleDataContext context, long accountId, EchelonPresetDBServer echelonData)
     {
         return context.EchelonPresets.FirstOrDefault(e =>
@@ -42,6 +32,7 @@ public class EchelonService
         long echelonNum)
     {
         return await context.Echelons
+            .OrderByDescending(e => e.ServerId)
             .FirstOrDefaultAsync(e =>
                 e.AccountServerId == accountId &&
                 e.EchelonType == EchelonType.Adventure &&

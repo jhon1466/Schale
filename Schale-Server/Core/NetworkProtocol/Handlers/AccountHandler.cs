@@ -406,6 +406,17 @@ public class AccountHandler : ProtocolHandlerBase
             }
         }
 
+        // An account merged from two has two rows for the same team. The client and the server then disagree on who is in it, and the campaign map never finishes loading. The newest one is what the player last saved.
+        var duplicateEchelons = db.GetAccountEchelons(account.ServerId).AsEnumerable()
+            .GroupBy(x => (x.EchelonType, x.EchelonNumber, x.ExtensionType))
+            .SelectMany(g => g.OrderByDescending(x => x.ServerId).Skip(1)).ToList();
+        if (duplicateEchelons.Count > 0)
+        {
+            _logger.LogWarning("Removing {Count} duplicate echelon(s) for account {AccountId}", duplicateEchelons.Count, account.ServerId);
+            db.Echelons.RemoveRange(duplicateEchelons);
+            await db.SaveChangesAsync();
+        }
+
         // Echelon slots and the lobby assistant hold character ServerIds, and a row the purge above already took leaves them pointing at nothing - the client stops on a blank screen instead of reporting it, so an account in that state never gets far enough to be fixed from in game.
         var ownedCharacterIds = db.GetAccountCharacters(account.ServerId).Select(x => x.ServerId).ToHashSet();
         var danglingEchelons = db.GetAccountEchelons(account.ServerId).AsEnumerable()

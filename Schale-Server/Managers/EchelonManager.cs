@@ -14,9 +14,11 @@ namespace Schale_Server.Managers
         public async Task SaveEchelon(SchaleDataContext context, AccountDBServer account, EchelonDB echelonData)
         {
             var echelon = mapper.Map<EchelonDBServer>(echelonData);
-            var existing = EchelonService.GetEchelon(context, echelon);
-            if (existing != null)
-                context.Echelons.Remove(existing);
+            // every copy, not just the first: a leftover row would keep being deployed instead of the saved team
+            context.Echelons.RemoveRange(context.GetAccountEchelons(account.ServerId).Where(e =>
+                e.EchelonType == echelon.EchelonType &&
+                e.EchelonNumber == echelon.EchelonNumber &&
+                e.ExtensionType == echelon.ExtensionType));
             context.AddEchelons(account.ServerId, [echelon]);
 
             await context.SaveChangesAsync();

@@ -5,10 +5,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Schale.Data;
 using Schale.Data.GameModel;
+using Schale.FlatData;
 using Schale.MappingProfiles;
+using Schale.MX.GameLogic.DBModel;
 using Schale.MX.NetworkProtocol;
 using Schale.Services;
 using Schale_Server.Core.NetworkProtocol.Handlers;
+using Schale_Server.Managers;
 using Schale_Server.Services;
 using Xunit;
 
@@ -55,6 +58,53 @@ public class EchelonRepairTests
         Assert.Equal(main, echelon.MainSlotServerIds);
         Assert.Equal(support, echelon.SupportSlotServerIds);
         Assert.Equal(leader, echelon.LeaderServerId);
+    }
+
+    // Two rows for the same team made the campaign map deploy the old students, and the client never left the loading screen.
+    [Fact]
+    public async Task SavingATeamReplacesEveryCopyAndTheMapDeploysTheSavedStudents()
+    {
+        using var db = await NewContext();
+        var account = db.Accounts.Single();
+        var saved = await DuplicateFirstTeam(db, account);
+        saved.MainSlotServerIds = [saved.MainSlotServerIds[1], saved.MainSlotServerIds[0], 0, 0];
+
+        await new EchelonManager(Mapper).SaveEchelon(db, account, Mapper.Map<EchelonDB>(saved));
+
+        var row = db.Echelons.Single(x => x.AccountServerId == account.ServerId && x.EchelonType == EchelonType.Adventure);
+        Assert.Equal(saved.MainSlotServerIds, row.MainSlotServerIds);
+        Assert.Equal(row.ServerId, (await EchelonService.GetConcentratedCampaignEchelon(db, account.ServerId, 1))!.ServerId);
+    }
+
+    [Fact]
+    public async Task TheMapReadsTheNewestCopyAndLoginSyncRemovesTheRest()
+    {
+        using var db = await NewContext();
+        var account = db.Accounts.Single();
+        var newest = await DuplicateFirstTeam(db, account);
+        db.Echelons.Add(new EchelonDBServer { AccountServerId = account.ServerId, EchelonType = EchelonType.ArenaAttack, EchelonNumber = 1, LeaderServerId = newest.LeaderServerId, MainSlotServerIds = [newest.LeaderServerId, 0, 0, 0], SupportSlotServerIds = [0, 0], SkillCardMulliganCharacterIds = [], CombatStyleIndex = new int[6] });
+        db.SaveChanges();
+
+        Assert.Equal(newest.ServerId, (await EchelonService.GetConcentratedCampaignEchelon(db, account.ServerId, 1))!.ServerId);
+
+        await Handler().LoginSync(db, new AccountLoginSyncRequest { SessionKey = Key(account) }, new AccountLoginSyncResponse());
+
+        Assert.Equal(newest.ServerId, db.Echelons.Single(x => x.EchelonType == EchelonType.Adventure).ServerId);
+        Assert.Single(db.Echelons.Where(x => x.EchelonType == EchelonType.ArenaAttack).ToList());
+    }
+
+    private static async Task<EchelonDBServer> DuplicateFirstTeam(SchaleDataContext db, AccountDBServer account)
+    {
+        var first = db.Echelons.Single(x => x.AccountServerId == account.ServerId);
+        var copy = new EchelonDBServer
+        {
+            AccountServerId = account.ServerId, EchelonType = first.EchelonType, EchelonNumber = first.EchelonNumber, ExtensionType = first.ExtensionType,
+            LeaderServerId = first.LeaderServerId, MainSlotServerIds = [first.LeaderServerId, .. first.MainSlotServerIds.Where(x => x != first.LeaderServerId)],
+            SupportSlotServerIds = first.SupportSlotServerIds.ToList(), SkillCardMulliganCharacterIds = [], CombatStyleIndex = new int[6],
+        };
+        db.Echelons.Add(copy);
+        await db.SaveChangesAsync();
+        return copy;
     }
 
     private static AccountHandler Handler() => new(
